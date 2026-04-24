@@ -266,11 +266,12 @@ def call(params) {
           }
         }
       }
-
       branches["Unit tests and Sonar scan"] = { unitTestsAndSonar(false) }
       branches["Security Checks"] = {
         pcr.callAround('securitychecks') {
-          builder.securityCheck()
+          withCveDashboardSecretsIfEnabled(config, product, params.environment) {
+            builder.securityCheck()
+          }
         }
       }
       branches["Tech Stack"] = {
@@ -441,4 +442,41 @@ def call(params) {
     afterBuild(deploymentEnabled, null)
   }
   return deploymentEnabled
+}
+def withCveDashboardSecretsIfEnabled(AppPipelineConfig config, String product, String environment, Closure body) {
+  if (!shouldPublishCveDashboardSnapshot(config)) {
+    body.call()
+    return
+  }
+
+  def vaultName = config.cveDashboardVaultName?.trim() ?: "${product}-${environment}"
+  def keyVaultUrl = "https://${vaultName}.vault.azure.net/"
+  def secrets = [
+    [secretType: 'Secret', name: 'cve-dashboard-url', version: '', envVariable: 'CVE_DASHBOARD_URL'],
+    [secretType: 'Secret', name: 'cve-dashboard-api-key', version: '', envVariable: 'CVE_DASHBOARD_API_KEY']
+  ]
+
+  withEnv(["CVE_DASHBOARD_PUBLISH_BRANCHES=${normaliseCveDashboardBranches(config.cveDashboardIngestionBranches).join(',')}"]) {
+    withAzureKeyvault(azureKeyVaultSecrets: secrets, keyVaultURLOverride: keyVaultUrl) {
+      body.call()
+    }
+  }
+}
+
+def shouldPublishCveDashboardSnapshot(AppPipelineConfig config) {
+  if (!config.cveDashboardIngestion) {
+    return false
+  }
+
+  def branchName = env.BRANCH_NAME?.trim()
+  branchName && normaliseCveDashboardBranches(config.cveDashboardIngestionBranches).contains(branchName)
+}
+
+private List<String> normaliseCveDashboardBranches(branches) {
+  def normalised = (branches instanceof Collection ? branches : [])
+    .collect { it?.toString()?.trim() }
+    .findAll { it }
+    .unique()
+
+  normalised ?: ['master']
 }
