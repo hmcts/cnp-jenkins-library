@@ -42,6 +42,7 @@ class AppPipelineConfigTest extends Specification {
       assertThat(pipelineConfig.pactConsumerTestsEnabled).isFalse()
       assertThat(pipelineConfig.pactConsumerCanIDeployEnabled).isFalse()
       assertThat(pipelineConfig.buildCache).isTrue()
+      assertThat(pipelineConfig.parallelTestTrack).isFalse()
   }
 
   def "ensure securityScan can be set in steps"() {
@@ -267,6 +268,13 @@ class AppPipelineConfigTest extends Specification {
       dsl.disableBuildCache()
     then:
       assertThat(pipelineConfig.buildCache).isFalse()
+  }
+
+  def "ensure enable parallel test track"() {
+    when:
+      dsl.enableParallelTestTrack()
+    then:
+      assertThat(pipelineConfig.parallelTestTrack).isTrue()
   }
 
   def "ensure enable pact broker deployment check"() {

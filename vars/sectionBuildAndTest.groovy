@@ -14,6 +14,7 @@ def call(params) {
   PipelineCallbacksRunner pcr = params.pipelineCallbacksRunner
   AppPipelineConfig config = params.appPipelineConfig
   def builder = params.builder
+  def afterBuild = params.afterBuild
 
   def subscription = params.subscription
   def environment = params.environment
@@ -47,6 +48,130 @@ def call(params) {
   boolean dockerFileExists = fileExists('Dockerfile')
   warnAboutJitpackRemoval(product: product, component: component)
 
+  def unitTestsAndSonar = {
+    pcr.callAround('test') {
+      timeoutWithMsg(time: 40, unit: 'MINUTES', action: 'test') {
+        withAcrClient(subscription){
+          acr.login()
+          builder.test()
+        }
+      }
+    }
+
+    pcr.callAround('sonarscan') {
+      pluginActive('sonar') {
+        withSonarQubeEnv("SonarQube") {
+          builder.sonarScan()
+        }
+
+        timeoutWithMsg(time: 30, unit: 'MINUTES', action: 'Sonar Scan') {
+          def qg = waitForQualityGate()
+          if (qg.status != 'OK') {
+            error "Pipeline aborted due to quality gate failure: ${qg.status}"
+          }
+        }
+      }
+    }
+  }
+
+  def createRelease = {
+    if (config.releaseOnMerge) {
+      onMaster {
+        stageWithAgent("Create release", product) {
+          if (fileExists('build.gradle')) {
+            String gradleVersion = gradleAPI.resolveGradleVersion()
+            if (!gradleVersion) {
+              echo('Skipping GitHub release creation: unable to resolve Gradle version')
+              return
+            }
+
+            GithubAPI githubAPI = new GithubAPI(this)
+            String project = githubAPI.currentProject()
+            String latestReleaseVersion = githubAPI.getLatestReleaseVersion(project)
+
+            if (latestReleaseVersion && gradleAPI.compareReleaseVersions(gradleVersion, latestReleaseVersion) <= 0) {
+              echo("Skipping GitHub release creation: ${gradleVersion} is not greater than latest release ${latestReleaseVersion}")
+              return
+            }
+
+            githubAPI.createGitHubRelease(project, gradleVersion, env.GIT_COMMIT)
+          }
+        }
+      }
+    }
+  }
+
+  def promoteDockerImage = {
+    if (noSkipImgBuild && deploymentEnabled) {
+      stageWithAgent("Promote Docker Image", product) {
+        if (dockerFileExists) {
+          def deploymentStage = DockerImage.DeploymentStage.STAGING
+          def isOnPreview = new ProjectBranch(env.BRANCH_NAME).isPreview()
+          if (isOnPreview) {
+            deploymentStage = DockerImage.DeploymentStage.PREVIEW
+          }
+          onPR {
+            deploymentStage = DockerImage.DeploymentStage.PR
+          }
+          withAcrClient(subscription) {
+            acr.retagForStage(deploymentStage, dockerImage)
+            acr.purgeOldTags(deploymentStage, dockerImage)
+          }
+        }
+      }
+    }
+  }
+
+  def pactConsumerVerification = {
+    if (config.pactBrokerEnabled && config.pactConsumerTestsEnabled && !config.onlyDeploy) {
+      stageWithAgent("Pact Consumer Verification", product) {
+        timeoutWithMsg(time: 20, unit: 'MINUTES', action: 'Pact Consumer Verification') {
+          def version = env.GIT_COMMIT.length() > 7 ? env.GIT_COMMIT.substring(0, 7) : env.GIT_COMMIT
+          def isOnMaster = new ProjectBranch(env.BRANCH_NAME).isMaster()
+
+          env.PACT_BRANCH_NAME = isOnMaster ? env.BRANCH_NAME : env.CHANGE_BRANCH
+          env.PACT_BROKER_URL = env.PACT_BROKER_URL ?: 'https://pact-broker.platform.hmcts.net'
+          env.PACT_BROKER_SCHEME = env.PACT_BROKER_SCHEME ?: 'https'
+          env.PACT_BROKER_PORT = env.PACT_BROKER_PORT ?: '443'
+
+          /*
+        * These instructions have to be kept in order
+        */
+          pcr.callAround('pact-consumer-tests') {
+            builder.runConsumerTests(env.PACT_BROKER_URL, version)
+          }
+        }
+      }
+    }
+  }
+
+  // Runs in its own workspace so its Gradle build can't block the build-and-deploy track, which
+  // keeps the main workspace and the GRADLE_USER_HOME set up by withBuildCache.
+  def testTrack = {
+    String mainWorkspace = env.WORKSPACE
+    boolean sharedGradleHome = fileExists('gradlew')
+    stageWithAgent('Unit tests and Sonar scan', product) {
+      ws("${mainWorkspace}@tests") {
+        try {
+          deleteDir()
+          checkout scm
+          def trackEnv = sharedGradleHome ? ["GRADLE_USER_HOME=${mainWorkspace}/.gradle-user-home".toString()] : []
+          withEnv(trackEnv) {
+            withBuildCache(config, false) {
+              unitTestsAndSonar()
+              pactConsumerVerification()
+            }
+          }
+        } finally {
+          deleteDir()
+        }
+      }
+    }
+  }
+
+  boolean testTrackSplit = false
+  boolean afterBuildDone = false
+
   stage('ACR Migration Check') {
     warnAboutOldAcrReferences(env.GIT_URL ?: 'unknown')
   }
@@ -75,30 +200,8 @@ def call(params) {
       }
 
       def branches = [failFast: false]
-      branches["Unit tests and Sonar scan"] = {
-        pcr.callAround('test') {
-          timeoutWithMsg(time: 40, unit: 'MINUTES', action: 'test') {
-            withAcrClient(subscription){
-              acr.login()
-              builder.test()
-            }
-          }
-        }
-
-        pcr.callAround('sonarscan') {
-          pluginActive('sonar') {
-            withSonarQubeEnv("SonarQube") {
-              builder.sonarScan()
-            }
-
-            timeoutWithMsg(time: 30, unit: 'MINUTES', action: 'Sonar Scan') {
-              def qg = waitForQualityGate()
-              if (qg.status != 'OK') {
-                error "Pipeline aborted due to quality gate failure: ${qg.status}"
-              }
-            }
-          }
-        }
+      if (!config.parallelTestTrack) {
+        branches["Unit tests and Sonar scan"] = unitTestsAndSonar
       }
       branches["Security Checks"] = {
         pcr.callAround('securitychecks') {
@@ -230,84 +333,49 @@ def call(params) {
       branches.remove("Fortify scan")
     }
 
-      stageWithAgent("Static checks / Container build", product) {
-        when(noSkipImgBuild) {
-          parallel branches
+      testTrackSplit = config.parallelTestTrack && noSkipImgBuild && !config.onlyDeploy
 
-          // files related to dependency checking that are not needed for the rest of the pipeline
-          // they can't be safely deleted in the parallel branches as docker build context will collect files
-          // and then upload them, if any are missing it will error:
-          // ERROR: [Errno 2] No such file or directory: './sorted-yarn-audit-issues'
-          sh "rm -f new_vulnerabilities unneeded_suppressions sorted-yarn-audit-issues sorted-yarn-audit-known-issues active_suppressions unused_suppressions depsProc languageProc || true"
+      def staticChecks = {
+        stageWithAgent("Static checks / Container build", product) {
+          when(noSkipImgBuild) {
+            parallel branches
+
+            // files related to dependency checking that are not needed for the rest of the pipeline
+            // they can't be safely deleted in the parallel branches as docker build context will collect files
+            // and then upload them, if any are missing it will error:
+            // ERROR: [Errno 2] No such file or directory: './sorted-yarn-audit-issues'
+            sh "rm -f new_vulnerabilities unneeded_suppressions sorted-yarn-audit-issues sorted-yarn-audit-known-issues active_suppressions unused_suppressions depsProc languageProc || true"
+          }
         }
       }
 
-    if (config.releaseOnMerge) {
-      onMaster {
-        stageWithAgent("Create release", product) {
-          if (fileExists('build.gradle')) {
-            String gradleVersion = gradleAPI.resolveGradleVersion()
-            if (!gradleVersion) {
-              echo('Skipping GitHub release creation: unable to resolve Gradle version')
-              return
+      if (testTrackSplit) {
+        def tracks = [failFast: true]
+        tracks["Unit tests and Sonar scan"] = testTrack
+        tracks["Build and deploy"] = {
+            staticChecks()
+            createRelease()
+            promoteDockerImage()
+            afterBuildDone = true
+            if (afterBuild) {
+              afterBuild(deploymentEnabled)
             }
-
-            GithubAPI githubAPI = new GithubAPI(this)
-            String project = githubAPI.currentProject()
-            String latestReleaseVersion = githubAPI.getLatestReleaseVersion(project)
-
-            if (latestReleaseVersion && gradleAPI.compareReleaseVersions(gradleVersion, latestReleaseVersion) <= 0) {
-              echo("Skipping GitHub release creation: ${gradleVersion} is not greater than latest release ${latestReleaseVersion}")
-              return
-            }
-
-            githubAPI.createGitHubRelease(project, gradleVersion, env.GIT_COMMIT)
-          }
         }
+        parallel tracks
+      } else {
+        staticChecks()
+        createRelease()
+        promoteDockerImage()
       }
     }
 
-    if (noSkipImgBuild && deploymentEnabled) {
-      stageWithAgent("Promote Docker Image", product) {
-        if (dockerFileExists) {
-          def deploymentStage = DockerImage.DeploymentStage.STAGING
-          def isOnPreview = new ProjectBranch(env.BRANCH_NAME).isPreview()
-          if (isOnPreview) {
-            deploymentStage = DockerImage.DeploymentStage.PREVIEW
-          }
-          onPR {
-            deploymentStage = DockerImage.DeploymentStage.PR
-          }
-          withAcrClient(subscription) {
-            acr.retagForStage(deploymentStage, dockerImage)
-            acr.purgeOldTags(deploymentStage, dockerImage)
-          }
-        }
-      }
+    if (!testTrackSplit) {
+      pactConsumerVerification()
     }
   }
 
-    if (config.pactBrokerEnabled && config.pactConsumerTestsEnabled && !config.onlyDeploy) {
-      stageWithAgent("Pact Consumer Verification", product) {
-        timeoutWithMsg(time: 20, unit: 'MINUTES', action: 'Pact Consumer Verification') {
-          def version = env.GIT_COMMIT.length() > 7 ? env.GIT_COMMIT.substring(0, 7) : env.GIT_COMMIT
-          def isOnMaster = new ProjectBranch(env.BRANCH_NAME).isMaster()
-
-          env.PACT_BRANCH_NAME = isOnMaster ? env.BRANCH_NAME : env.CHANGE_BRANCH
-          env.PACT_BROKER_URL = env.PACT_BROKER_URL ?: 'https://pact-broker.platform.hmcts.net'
-          env.PACT_BROKER_SCHEME = env.PACT_BROKER_SCHEME ?: 'https'
-          env.PACT_BROKER_PORT = env.PACT_BROKER_PORT ?: '443'
-
-          /*
-        * These instructions have to be kept in order
-        */
-          pcr.callAround('pact-consumer-tests') {
-            builder.runConsumerTests(env.PACT_BROKER_URL, version)
-          }
-        }
-      }
-    }
+  if (!afterBuildDone && afterBuild) {
+    afterBuild(deploymentEnabled)
   }
   return deploymentEnabled
 }
-

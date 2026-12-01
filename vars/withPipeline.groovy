@@ -94,6 +94,55 @@ def call(type, String product, String component, Closure body) {
             dockerAgentSetup()
             env.PATH = "$env.PATH:/usr/local/bin"
 
+            def deployBeforeProd = { boolean enabled ->
+              if (enabled) {
+                if (new ProjectBranch(env.BRANCH_NAME).isPreview()) {
+                  stageWithEnvironmentAgent('Publish Helm chart', product, environment.previewName) {
+                    helmPublish(
+                      appPipelineConfig: pipelineConfig,
+                      subscription: subscription.previewName,
+                      environment: environment.previewName,
+                      product: product,
+                      component: component
+                    )
+                  }
+
+                  sectionPromoteBuildToStage(
+                    appPipelineConfig: pipelineConfig,
+                    pipelineCallbacksRunner: callbacksRunner,
+                    pipelineType: pipelineType,
+                    subscription: subscription.previewName,
+                    product: product,
+                    component: component,
+                    stage: DockerImage.DeploymentStage.PREVIEW,
+                    environment: environment.previewName
+                  )
+                }
+
+                handlePRDeployment(branch, aksSubscriptions, subscription, environment, pipelineConfig, callbacksRunner, pipelineType, product, component)
+                handleMasterAatDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component)
+                onAutoDeployBranch { subscriptionName, environmentName, aksSubscription ->
+                  handleAutoDeployBranch(subscriptionName, environmentName, aksSubscription, pipelineConfig, callbacksRunner, pipelineType, product, component)
+                }
+
+                onPreview {
+                  sectionDeployToEnvironment(
+                    appPipelineConfig: pipelineConfig,
+                    pipelineCallbacksRunner: callbacksRunner,
+                    pipelineType: pipelineType,
+                    subscription: subscription.previewName,
+                    environment: environment.previewName,
+                    product: deploymentProduct,
+                    component: component,
+                    aksSubscription: aksSubscriptions.preview,
+                    tfPlanOnly: false
+                  )
+                }
+              } // end approvedDeploymentRepository
+            }
+
+            // With the parallel test track, sectionBuildAndTest runs the non-prod deployments itself,
+            // alongside the tests, so prod only starts once both tracks have passed.
             def deploymentEnabled = sectionBuildAndTest(
               appPipelineConfig: pipelineConfig,
               pipelineCallbacksRunner: callbacksRunner,
@@ -101,53 +150,17 @@ def call(type, String product, String component, Closure body) {
               subscription: branch.isPR() ? subscription.previewName : (autoDeployTarget?.subscriptionName ?: subscription.nonProdName),
               environment: primaryEnvironment,
               product: product,
-              component: component
+              component: component,
+              afterBuild: pipelineConfig.parallelTestTrack ? deployBeforeProd : null
             )
 
+            if (!pipelineConfig.parallelTestTrack) {
+              deployBeforeProd(deploymentEnabled)
+            }
+
             if (deploymentEnabled) {
-              if (new ProjectBranch(env.BRANCH_NAME).isPreview()) {
-                stageWithEnvironmentAgent('Publish Helm chart', product, environment.previewName) {
-                  helmPublish(
-                    appPipelineConfig: pipelineConfig,
-                    subscription: subscription.previewName,
-                    environment: environment.previewName,
-                    product: product,
-                    component: component
-                  )
-                }
-
-                sectionPromoteBuildToStage(
-                  appPipelineConfig: pipelineConfig,
-                  pipelineCallbacksRunner: callbacksRunner,
-                  pipelineType: pipelineType,
-                  subscription: subscription.previewName,
-                  product: product,
-                  component: component,
-                  stage: DockerImage.DeploymentStage.PREVIEW,
-                  environment: environment.previewName
-                )
-              }
-
-              handlePRDeployment(branch, aksSubscriptions, subscription, environment, pipelineConfig, callbacksRunner, pipelineType, product, component)
-              handleMasterDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component)
-              onAutoDeployBranch { subscriptionName, environmentName, aksSubscription ->
-                handleAutoDeployBranch(subscriptionName, environmentName, aksSubscription, pipelineConfig, callbacksRunner, pipelineType, product, component)
-              }
-
-              onPreview {
-                sectionDeployToEnvironment(
-                  appPipelineConfig: pipelineConfig,
-                  pipelineCallbacksRunner: callbacksRunner,
-                  pipelineType: pipelineType,
-                  subscription: subscription.previewName,
-                  environment: environment.previewName,
-                  product: deploymentProduct,
-                  component: component,
-                  aksSubscription: aksSubscriptions.preview,
-                  tfPlanOnly: false
-                )
-              }
-            } // end approvedDeploymentRepository
+              handleMasterProdDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component)
+            }
           } catch (FlowInterruptedException err) {
             throw err
           } catch (err) {
@@ -264,7 +277,7 @@ void handlePRDeployment(branch, aksSubscriptions, subscription, environment, pip
     }
 }
 
-void handleMasterDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component) {
+void handleMasterAatDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component) {
     onMaster {
       sectionDeployToEnvironment(
         appPipelineConfig: pipelineConfig,
@@ -308,7 +321,11 @@ void handleMasterDeployment(subscription, environment, aksSubscriptions, pipelin
           )
         }
       }
+    }
+}
 
+void handleMasterProdDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component) {
+    onMaster {
       sectionDeployToEnvironment(
         appPipelineConfig: pipelineConfig,
         pipelineCallbacksRunner: callbacksRunner,
