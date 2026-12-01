@@ -145,11 +145,12 @@ def call(params) {
     }
   }
 
-  // Runs in its own workspace so its Gradle build can't block the build-and-deploy track.
+  // Runs in its own workspace so its Gradle build can't block the build-and-deploy track. The name has no "@",
+  // which Docker Compose rejects in the project name it derives from the directory.
   // Pact consumer tests go first because the track's can-i-deploy check waits for the published pacts.
   def testTrack = {
     stageWithAgent('Unit tests and Sonar scan', product) {
-      ws("${env.WORKSPACE}@tests") {
+      ws("${env.WORKSPACE}-tests") {
         try {
           deleteDir()
           checkout scm

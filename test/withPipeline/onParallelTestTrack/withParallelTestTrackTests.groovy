@@ -31,7 +31,7 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     assertThat(tracks.keySet()).contains('Unit tests and Sonar scan', 'Build and deploy')
 
     def workspaces = helper.callStack.findAll { it.methodName == 'ws' }.collect { it.args[0].toString() }
-    assertThat(workspaces.any { it.endsWith('@tests') }).isTrue()
+    assertThat(workspaces.any { it.endsWith('-tests') }).isTrue()
   }
 }
 
