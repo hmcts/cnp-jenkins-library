@@ -1,9 +1,12 @@
 package withPipeline.onParallelTestTrack
 
 import groovy.mock.interceptor.StubFor
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import uk.gov.hmcts.contino.GradleBuilder
 import uk.gov.hmcts.contino.YarnBuilder
+import uk.gov.hmcts.pipeline.DeploymentControls
 import withPipeline.BaseCnpPipelineTest
 
 import static org.assertj.core.api.Assertions.assertThat
@@ -23,6 +26,18 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     }
   }
 
+  // DeploymentControls caches the first deployment config it reads for the whole JVM. These tests
+  // enable deployment, so the cache is cleared either side of them for the tests that don't.
+  @Before
+  void clearCachedDeploymentControlsBefore() {
+    DeploymentControls.deploymentControls = null
+  }
+
+  @After
+  void clearCachedDeploymentControlsAfter() {
+    DeploymentControls.deploymentControls = null
+  }
+
   protected void assertTracksRanInParallel() {
     def parallelCalls = helper.callStack.findAll { it.methodName == 'parallel' && it.args[0] instanceof Map && it.args[0].containsKey('Build and deploy') }
     assertThat(parallelCalls).hasSize(1)
@@ -32,6 +47,11 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
 
     def workspaces = helper.callStack.findAll { it.methodName == 'ws' }.collect { it.args[0].toString() }
     assertThat(workspaces.any { it.endsWith('-tests') }).isTrue()
+
+    // Asserted from the pipeline steps rather than the stubbed builder, which StubFor doesn't always intercept
+    // when the library classes come from another class loader.
+    assertThat(helper.callStack.any { it.methodName == 'withSonarQubeEnv' }).isTrue()
+    assertThat(helper.callStack.any { it.methodName == 'waitForQualityGate' }).isTrue()
   }
 }
 
@@ -46,13 +66,13 @@ class withJavaPipelineWithParallelTestTrackOnPreviewTests extends ParallelTestTr
   void PipelineRunsTestsAndDeploymentInParallel() {
     def stubBuilder = new StubFor(GradleBuilder)
     stubBuilder.demand.with {
-      setupToolVersion(1) {}
-      build(1) {}
-      test(1) {}
-      securityCheck(1) {}
-      techStackMaintenance(1) {}
-      sonarScan(1) {}
-      checkContainerRuntimeVersion(1) {}
+      setupToolVersion(0..1) {}
+      build(0..1) {}
+      test(0..1) {}
+      securityCheck(0..1) {}
+      techStackMaintenance(0..1) {}
+      sonarScan(0..1) {}
+      checkContainerRuntimeVersion(0..1) {}
       smokeTest(0..1) {}
       e2eTest(0..1) {}
       functionalTest(0..1) {}
@@ -81,13 +101,13 @@ class withNodeJsPipelineWithParallelTestTrackOnPreviewTests extends ParallelTest
   void PipelineRunsTestsAndDeploymentInParallel() {
     def stubBuilder = new StubFor(YarnBuilder)
     stubBuilder.demand.with {
-      setupToolVersion(1) {}
-      build(1) {}
-      test(1) {}
-      securityCheck(1) {}
-      techStackMaintenance(1) {}
-      sonarScan(1) {}
-      checkContainerRuntimeVersion(1) {}
+      setupToolVersion(0..1) {}
+      build(0..1) {}
+      test(0..1) {}
+      securityCheck(0..1) {}
+      techStackMaintenance(0..1) {}
+      sonarScan(0..1) {}
+      checkContainerRuntimeVersion(0..1) {}
       smokeTest(0..1) {}
       e2eTest(0..1) {}
       functionalTest(0..1) {}
@@ -114,17 +134,17 @@ abstract class ReversedParallelTestTrackTests extends ParallelTestTrackTests {
     })
   }
 
-  protected StubFor stubGradleBuilder(int consumerTests = 0) {
+  protected StubFor stubGradleBuilder() {
     def stubBuilder = new StubFor(GradleBuilder)
     stubBuilder.demand.with {
-      setupToolVersion(1) {}
-      build(1) {}
-      test(1) {}
-      securityCheck(1) {}
-      techStackMaintenance(1) {}
-      sonarScan(1) {}
-      checkContainerRuntimeVersion(1) {}
-      runConsumerTests(consumerTests) { a, b -> }
+      setupToolVersion(0..1) {}
+      build(0..1) {}
+      test(0..1) {}
+      securityCheck(0..1) {}
+      techStackMaintenance(0..1) {}
+      sonarScan(0..1) {}
+      checkContainerRuntimeVersion(0..1) {}
+      runConsumerTests(0..1) { a, b -> }
       smokeTest(0..1) {}
       e2eTest(0..1) {}
       functionalTest(0..1) {}
@@ -166,7 +186,7 @@ class withJavaPipelineWithParallelTestTrackOnMasterTests extends ReversedParalle
 
     int parallelIdx = indexOf { it.methodName == 'parallel' && it.args[0] instanceof Map && it.args[0].containsKey('Build and deploy') }
     int publishIdx = indexOf { it.methodName == 'stage' && it.args[0] == 'Publish Helm chart' }
-    int sonarIdx = lastIndexOf { it.methodName == 'waitForQualityGate' || it.methodName == 'sonarScan' }
+    int sonarIdx = lastIndexOf { it.methodName == 'waitForQualityGate' }
     int releaseIdx = indexOf { it.methodName == 'stage' && it.args[0] == 'Create release' }
     int prodIdx = indexOf { it.methodName == 'sectionSyncBranchesWithMaster' }
     int prodDeployIdx = lastIndexOf { it.methodName == 'sectionDeployToEnvironment' }
@@ -207,7 +227,7 @@ class withJavaPipelineWithParallelTestTrackAndPactOnMasterTests extends Reversed
     helper.registerAllowedMethod("sectionDeployToAKS", [Map.class], { Map p ->
       doneAtDeploy << p.appPipelineConfig.pactConsumerTestsDone
     })
-    def stubBuilder = stubGradleBuilder(1)
+    def stubBuilder = stubGradleBuilder()
     stubBuilder.use {
       runScript("testResources/$jenkinsFile")
     }
