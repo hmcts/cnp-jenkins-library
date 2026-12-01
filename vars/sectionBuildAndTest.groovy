@@ -55,7 +55,8 @@ def call(params) {
   boolean dockerFileExists = fileExists('Dockerfile')
   warnAboutJitpackRemoval(product: product, component: component)
 
-  def unitTestsAndSonar = { boolean scopeSubscriptionEnv = false ->
+  // CPS ignores default values on closure parameters, so callers always pass scopeSubscriptionEnv.
+  def unitTestsAndSonar = { boolean scopeSubscriptionEnv ->
     pcr.callAround('test') {
       timeoutWithMsg(time: 40, unit: 'MINUTES', action: 'test') {
         withAcrClient(subscription, scopeSubscriptionEnv) {
@@ -261,7 +262,7 @@ def call(params) {
         }
       }
 
-      branches["Unit tests and Sonar scan"] = unitTestsAndSonar
+      branches["Unit tests and Sonar scan"] = { unitTestsAndSonar(false) }
       branches["Security Checks"] = {
         pcr.callAround('securitychecks') {
           builder.securityCheck()
