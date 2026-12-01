@@ -94,7 +94,7 @@ def call(type, String product, String component, Closure body) {
             dockerAgentSetup()
             env.PATH = "$env.PATH:/usr/local/bin"
 
-            def deployBeforeProd = { boolean enabled ->
+            def deployBeforeProd = { boolean enabled, parallelTracks ->
               if (enabled) {
                 if (new ProjectBranch(env.BRANCH_NAME).isPreview()) {
                   stageWithEnvironmentAgent('Publish Helm chart', product, environment.previewName) {
@@ -119,8 +119,8 @@ def call(type, String product, String component, Closure body) {
                   )
                 }
 
-                handlePRDeployment(branch, aksSubscriptions, subscription, environment, pipelineConfig, callbacksRunner, pipelineType, product, component)
-                handleMasterAatDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component)
+                handlePRDeployment(branch, aksSubscriptions, subscription, environment, pipelineConfig, callbacksRunner, pipelineType, product, component, parallelTracks)
+                handleMasterAatDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component, parallelTracks)
                 onAutoDeployBranch { subscriptionName, environmentName, aksSubscription ->
                   handleAutoDeployBranch(subscriptionName, environmentName, aksSubscription, pipelineConfig, callbacksRunner, pipelineType, product, component)
                 }
@@ -199,7 +199,7 @@ def call(type, String product, String component, Closure body) {
   }
 }
 
-void handlePRDeployment(branch, aksSubscriptions, subscription, environment, pipelineConfig, callbacksRunner, pipelineType, product, component) {
+void handlePRDeployment(branch, aksSubscriptions, subscription, environment, pipelineConfig, callbacksRunner, pipelineType, product, component, parallelTracks) {
     onPR {
       onTerraformChangeInPR(pipelineConfig) {
         // we always need a tf plan of aat (i.e. staging)
@@ -269,11 +269,12 @@ void handlePRDeployment(branch, aksSubscriptions, subscription, environment, pip
         environment: environment.previewName,
         product: product,
         component: component,
+        parallelTracks: parallelTracks,
       )
     }
 }
 
-void handleMasterAatDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component) {
+void handleMasterAatDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component, parallelTracks) {
     onMaster {
       sectionDeployToEnvironment(
         appPipelineConfig: pipelineConfig,
@@ -304,6 +305,7 @@ void handleMasterAatDeployment(subscription, environment, aksSubscriptions, pipe
         environment: environment.nonProdName,
         product: product,
         component: component,
+        parallelTracks: parallelTracks,
       )
 
       stageWithAgent('Publish Helm chart', product) {

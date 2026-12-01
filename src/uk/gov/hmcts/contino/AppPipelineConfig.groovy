@@ -41,8 +41,6 @@ class AppPipelineConfig extends CommonPipelineConfig implements Serializable {
   boolean dockerTestBuild = false
   boolean buildCache = true
   boolean parallelTestTrack = false
-  boolean pactConsumerTestsDone = true
-  String securityChecksStatus = 'passed'
   boolean onlyDeploy = false
   boolean skipHighLevelDataSetupProd = false
   boolean alwaysTerraformPlanOnPR = false

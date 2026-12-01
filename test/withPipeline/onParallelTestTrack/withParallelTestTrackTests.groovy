@@ -274,7 +274,7 @@ class withJavaPipelineWithParallelTestTrackAndPactOnMasterTests extends Reversed
   void CanIDeployWaitsUntilConsumerPactsArePublished() {
     def doneAtDeploy = []
     helper.registerAllowedMethod("sectionDeployToAKS", [Map.class], { Map p ->
-      doneAtDeploy << p.appPipelineConfig.pactConsumerTestsDone
+      doneAtDeploy << p.parallelTracks.arePactsPublished()
     })
     def stubBuilder = stubGradleBuilder()
     stubBuilder.use {
@@ -334,8 +334,8 @@ class withJavaPipelineWithParallelTestTrackRetryTests extends ReversedParallelTe
     def doneAtDeploy = []
     int attempt = 0
     helper.registerAllowedMethod("sectionDeployToAKS", [Map.class], { Map p ->
-      doneAtDeploy << p.appPipelineConfig.pactConsumerTestsDone
-      // the retry does not split, so nothing sets the flag again
+      doneAtDeploy << p.parallelTracks?.arePactsPublished()
+      // the retry does not split, so it has no tracks to wait on
       p.appPipelineConfig.onlyDeploy = true
     })
     helper.registerAllowedMethod("retry", [LinkedHashMap.class, Closure.class], { Map ignored, Closure body ->
@@ -356,7 +356,7 @@ class withJavaPipelineWithParallelTestTrackRetryTests extends ReversedParallelTe
     }
 
     assertThat(attempt).isEqualTo(1)
-    assertThat(doneAtDeploy).containsExactly(false, true)
+    assertThat(doneAtDeploy).containsExactly(false, null)
   }
 }
 

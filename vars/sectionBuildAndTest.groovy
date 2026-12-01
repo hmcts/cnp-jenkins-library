@@ -3,6 +3,7 @@ import uk.gov.hmcts.contino.Builder
 import uk.gov.hmcts.contino.PipelineCallbacksRunner
 import uk.gov.hmcts.contino.AppPipelineConfig
 import uk.gov.hmcts.contino.DockerImage
+import uk.gov.hmcts.contino.ParallelTracks
 import uk.gov.hmcts.contino.ProjectBranch
 import uk.gov.hmcts.contino.azure.Acr
 import uk.gov.hmcts.contino.GithubAPI
@@ -30,10 +31,7 @@ def call(params) {
   boolean runsPactConsumerTests = false
   boolean testTrackSplit = false
   def branches = [failFast: false]
-
-  // The config outlives a retried pipeline attempt, so a flag left false by an earlier attempt must not leak.
-  config.pactConsumerTestsDone = true
-  config.securityChecksStatus = 'passed'
+  def parallelTracks = null
 
   stageWithAgent('Checkout', product) {
     checkoutScm(pipelineCallbacksRunner: pcr)
@@ -168,7 +166,7 @@ def call(params) {
               try {
                 pactConsumerVerification()
               } finally {
-                config.pactConsumerTestsDone = true
+                parallelTracks.pactsPublished()
               }
               stageWithAgent('Unit tests and Sonar scan', product) {
                 unitTestsAndSonar(true)
@@ -188,7 +186,7 @@ def call(params) {
             archiveBuildOutputs()
             throw err
           } finally {
-            config.pactConsumerTestsDone = true
+            parallelTracks.pactsPublished()
             if (env.KEEP_DIR_FOR_DEBUGGING != "true") {
               deleteDir()
             }
@@ -204,9 +202,9 @@ def call(params) {
     withEnvironmentAgent(environment, product) {
       try {
         stageWithAgent('Security Checks', product, branches['Security Checks'])
-        config.securityChecksStatus = 'passed'
+        parallelTracks.securityPassed()
       } catch (err) {
-        config.securityChecksStatus = 'failed'
+        parallelTracks.securityFailed()
         throw err
       }
       stageWithAgent('Tech Stack', product, branches['Tech Stack'])
@@ -222,8 +220,8 @@ def call(params) {
         stageWithAgent('Docker Test Build', product, branches['Docker Test Build'])
       }
 
-      waitUntil(initialRecurrencePeriod: 5000, quiet: true) { config.securityChecksStatus != 'pending' }
-      if (config.securityChecksStatus == 'failed') {
+      waitUntil(initialRecurrencePeriod: 5000, quiet: true) { parallelTracks.isSecurityDone() }
+      if (parallelTracks.didSecurityFail()) {
         error 'Security Checks failed, not deploying'
       }
 
@@ -232,7 +230,7 @@ def call(params) {
       sh "rm -f new_vulnerabilities unneeded_suppressions sorted-yarn-audit-issues sorted-yarn-audit-known-issues active_suppressions unused_suppressions depsProc languageProc || true"
       promoteDockerImage()
     }
-    afterBuild(deploymentEnabled)
+    afterBuild(deploymentEnabled, parallelTracks)
   }
 
   stage('ACR Migration Check') {
@@ -414,8 +412,7 @@ def call(params) {
     }
 
     if (testTrackSplit) {
-      config.pactConsumerTestsDone = !runsPactConsumerTests
-      config.securityChecksStatus = 'pending'
+      parallelTracks = new ParallelTracks(runsPactConsumerTests)
 
       // On master and auto-deploy branches the deploy track must finish its non-prod work even if the tests fail:
       // aborting it mid terraform apply or helm upgrade would leave the environment half deployed.
@@ -434,7 +431,7 @@ def call(params) {
   }
 
   if (!testTrackSplit && afterBuild) {
-    afterBuild(deploymentEnabled)
+    afterBuild(deploymentEnabled, null)
   }
   return deploymentEnabled
 }
