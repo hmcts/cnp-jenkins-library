@@ -24,6 +24,15 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     ["sectionDeployToEnvironment", "sectionDeployToAKS", "sectionPromoteBuildToStage", "highLevelDataSetup", "sectionSyncBranchesWithMaster"].each { name ->
       helper.registerAllowedMethod(name, [Map.class], {})
     }
+    // Depending on test order, the pipeline gets the library loader's copy of the builder classes, whose
+    // calls go through the helper's interceptor rather than StubFor. Registering the builder methods
+    // makes them no-ops on that path too; otherwise the real YarnBuilder.setupToolVersion recurses forever.
+    ["setupToolVersion", "build", "test", "securityCheck", "techStackMaintenance", "sonarScan",
+     "smokeTest", "e2eTest", "functionalTest"].each { name ->
+      helper.registerAllowedMethod(name, [], {})
+    }
+    helper.registerAllowedMethod("checkContainerRuntimeVersion", [Object.class], {})
+    helper.registerAllowedMethod("runConsumerTests", [String.class, String.class], {})
   }
 
   // DeploymentControls caches the first deployment config it reads for the whole JVM. These tests
