@@ -13,6 +13,9 @@ import static org.assertj.core.api.Assertions.assertThat
 
 abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
 
+  // The gate polls in Jenkins; here each wait is evaluated once and recorded.
+  protected List gateChecks = []
+
   ParallelTestTrackTests(String branchName, String jenkinsFile) {
     super(branchName, jenkinsFile)
     helper.registerAllowedMethod("retry", [LinkedHashMap.class, Closure.class], { Map ignored, Closure body -> body.call() })
@@ -28,11 +31,12 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     // calls go through the helper's interceptor rather than StubFor. Registering the builder methods
     // makes them no-ops on that path too; otherwise the real YarnBuilder.setupToolVersion recurses forever.
     ["setupToolVersion", "build", "test", "securityCheck", "techStackMaintenance", "sonarScan",
-     "smokeTest", "e2eTest", "functionalTest"].each { name ->
+     "smokeTest", "e2eTest", "functionalTest", "addVersionInfo"].each { name ->
       helper.registerAllowedMethod(name, [], {})
     }
     helper.registerAllowedMethod("checkContainerRuntimeVersion", [Object.class], {})
     helper.registerAllowedMethod("runConsumerTests", [String.class, String.class], {})
+    helper.registerAllowedMethod("waitUntil", [Map.class, Closure.class], { Map ignored, Closure body -> gateChecks << body.call() })
   }
 
   // DeploymentControls caches the first deployment config it reads for the whole JVM. These tests
@@ -47,12 +51,12 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     DeploymentControls.deploymentControls = null
   }
 
-  protected void assertTracksRanInParallel() {
+  protected void assertTracksRanInParallel(boolean expectedFailFast = true) {
     def parallelCalls = helper.callStack.findAll { it.methodName == 'parallel' && it.args[0] instanceof Map && it.args[0].containsKey('Build and deploy') }
     assertThat(parallelCalls).hasSize(1)
     Map tracks = parallelCalls[0].args[0]
-    assertThat(tracks.failFast).isEqualTo(true)
-    assertThat(tracks.keySet()).contains('Unit tests and Sonar scan', 'Build and deploy')
+    assertThat(tracks.failFast).isEqualTo(expectedFailFast)
+    assertThat(tracks.keySet()).contains("Unit tests and Sonar scan", "Security Checks", "Build and deploy")
 
     def workspaces = helper.callStack.findAll { it.methodName == 'ws' }.collect { it.args[0].toString() }
     assertThat(workspaces.any { it.endsWith('-tests') }).isTrue()
@@ -61,6 +65,16 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     // when the library classes come from another class loader.
     assertThat(helper.callStack.any { it.methodName == 'withSonarQubeEnv' }).isTrue()
     assertThat(helper.callStack.any { it.methodName == 'waitForQualityGate' }).isTrue()
+  }
+
+  protected List<String> stageNames() {
+    return helper.callStack.findAll { it.methodName == "stage" }.collect { it.args[0].toString() }
+  }
+
+  protected void assertSplitStageLayout() {
+    def stages = stageNames()
+    assertThat(stages).doesNotContain("Static checks / Container build")
+    assertThat(stages).contains("Security Checks", "Docker Build", "Tech Stack", "Unit tests and Sonar scan")
   }
 }
 
@@ -75,16 +89,17 @@ class withJavaPipelineWithParallelTestTrackOnPreviewTests extends ParallelTestTr
   void PipelineRunsTestsAndDeploymentInParallel() {
     def stubBuilder = new StubFor(GradleBuilder)
     stubBuilder.demand.with {
-      setupToolVersion(0..1) {}
-      build(0..1) {}
-      test(0..1) {}
-      securityCheck(0..1) {}
-      techStackMaintenance(0..1) {}
-      sonarScan(0..1) {}
-      checkContainerRuntimeVersion(0..1) {}
-      smokeTest(0..1) {}
-      e2eTest(0..1) {}
-      functionalTest(0..1) {}
+      setupToolVersion(0..2) {}
+      addVersionInfo(0..2) {}
+      build(0..2) {}
+      test(0..2) {}
+      securityCheck(0..2) {}
+      techStackMaintenance(0..2) {}
+      sonarScan(0..2) {}
+      checkContainerRuntimeVersion(0..2) {}
+      smokeTest(0..2) {}
+      e2eTest(0..2) {}
+      functionalTest(0..2) {}
     }
 
     binding.getVariable('env').putAt('CHANGE_URL', 'http://github.com/some-repo/pr/16')
@@ -96,6 +111,7 @@ class withJavaPipelineWithParallelTestTrackOnPreviewTests extends ParallelTestTr
     stubBuilder.expect.verify()
     assertTracksRanInParallel()
     assertThat(helper.callStack.any { it.methodName == 'stage' && it.args[0] == 'Promote Docker Image' }).isTrue()
+    assertSplitStageLayout()
   }
 }
 
@@ -110,16 +126,17 @@ class withNodeJsPipelineWithParallelTestTrackOnPreviewTests extends ParallelTest
   void PipelineRunsTestsAndDeploymentInParallel() {
     def stubBuilder = new StubFor(YarnBuilder)
     stubBuilder.demand.with {
-      setupToolVersion(0..1) {}
-      build(0..1) {}
-      test(0..1) {}
-      securityCheck(0..1) {}
-      techStackMaintenance(0..1) {}
-      sonarScan(0..1) {}
-      checkContainerRuntimeVersion(0..1) {}
-      smokeTest(0..1) {}
-      e2eTest(0..1) {}
-      functionalTest(0..1) {}
+      setupToolVersion(0..2) {}
+      addVersionInfo(0..2) {}
+      build(0..2) {}
+      test(0..2) {}
+      securityCheck(0..2) {}
+      techStackMaintenance(0..2) {}
+      sonarScan(0..2) {}
+      checkContainerRuntimeVersion(0..2) {}
+      smokeTest(0..2) {}
+      e2eTest(0..2) {}
+      functionalTest(0..2) {}
     }
 
     binding.getVariable('env').putAt('CHANGE_URL', 'http://github.com/some-repo/pr/16')
@@ -130,6 +147,7 @@ class withNodeJsPipelineWithParallelTestTrackOnPreviewTests extends ParallelTest
 
     stubBuilder.expect.verify()
     assertTracksRanInParallel()
+    assertSplitStageLayout()
   }
 }
 
@@ -137,26 +155,41 @@ abstract class ReversedParallelTestTrackTests extends ParallelTestTrackTests {
 
   ReversedParallelTestTrackTests(String branchName, String jenkinsFile) {
     super(branchName, jenkinsFile)
+    registerParallel(["Build and deploy", "Security Checks", "Unit tests and Sonar scan"])
+  }
+
+  protected void registerParallel(List<String> order) {
     helper.registerAllowedMethod("parallel", [Map.class], { Map branches ->
-      def failFast = branches.failFast
-      branches.findAll { it.key != 'failFast' }.entrySet().toList().reverse().each { it.value.call() }
+      def failures = []
+      def names = branches.keySet().findAll { it != "failFast" }.sort { a, b -> order.indexOf(a) <=> order.indexOf(b) }
+      names.collect { branches[it] }.each {
+        try {
+          it.call()
+        } catch (err) {
+          failures << err
+        }
+      }
+      if (failures) {
+        throw failures.first()
+      }
     })
   }
 
   protected StubFor stubGradleBuilder() {
     def stubBuilder = new StubFor(GradleBuilder)
     stubBuilder.demand.with {
-      setupToolVersion(0..1) {}
-      build(0..1) {}
-      test(0..1) {}
-      securityCheck(0..1) {}
-      techStackMaintenance(0..1) {}
-      sonarScan(0..1) {}
-      checkContainerRuntimeVersion(0..1) {}
-      runConsumerTests(0..1) { a, b -> }
-      smokeTest(0..1) {}
-      e2eTest(0..1) {}
-      functionalTest(0..1) {}
+      setupToolVersion(0..2) {}
+      addVersionInfo(0..2) {}
+      build(0..2) {}
+      test(0..2) {}
+      securityCheck(0..2) {}
+      techStackMaintenance(0..2) {}
+      sonarScan(0..2) {}
+      checkContainerRuntimeVersion(0..2) {}
+      runConsumerTests(0..2) { a, b -> }
+      smokeTest(0..2) {}
+      e2eTest(0..2) {}
+      functionalTest(0..2) {}
     }
     return stubBuilder
   }
@@ -191,7 +224,8 @@ class withJavaPipelineWithParallelTestTrackOnMasterTests extends ReversedParalle
     }
 
     stubBuilder.expect.verify()
-    assertTracksRanInParallel()
+    assertTracksRanInParallel(false)
+    assertSplitStageLayout()
 
     int parallelIdx = indexOf { it.methodName == 'parallel' && it.args[0] instanceof Map && it.args[0].containsKey('Build and deploy') }
     int publishIdx = indexOf { it.methodName == 'stage' && it.args[0] == 'Publish Helm chart' }
@@ -199,6 +233,12 @@ class withJavaPipelineWithParallelTestTrackOnMasterTests extends ReversedParalle
     int releaseIdx = indexOf { it.methodName == 'stage' && it.args[0] == 'Create release' }
     int prodIdx = indexOf { it.methodName == 'sectionSyncBranchesWithMaster' }
     int prodDeployIdx = lastIndexOf { it.methodName == 'sectionDeployToEnvironment' }
+
+    // the deploy track ran first: its docker build did not wait for the security checks, and it reached the gate pending
+    def stages = stageNames()
+    assertThat(stages.indexOf("Docker Build")).isLessThan(stages.indexOf("Security Checks"))
+    assertThat(stages.indexOf("Security Checks")).isLessThan(stages.indexOf("Tech Stack"))
+    assertThat(gateChecks.first()).isEqualTo(false)
 
     // the reversed parallel runs the deploy track first, so AAT publishing precedes the tests
     assertThat(publishIdx).isGreaterThan(parallelIdx)
@@ -250,5 +290,116 @@ class withJavaPipelineWithParallelTestTrackAndPactOnMasterTests extends Reversed
     int testIdx = indexOf { it.methodName == 'withSonarQubeEnv' }
     assertThat(pactIdx).isGreaterThanOrEqualTo(0)
     assertThat(pactIdx).isLessThan(testIdx)
+  }
+}
+
+class withJavaPipelineWithParallelTestTrackFailureOnMasterTests extends ReversedParallelTestTrackTests {
+  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrack.jenkins"
+
+  withJavaPipelineWithParallelTestTrackFailureOnMasterTests() {
+    super("master", jenkinsFile)
+  }
+
+  @Test
+  void FailedTestTrackStopsReleaseAndProdButNotAat() {
+    helper.registerAllowedMethod("waitForQualityGate", { [status: 'ERROR'] })
+    helper.registerAllowedMethod("error", [String.class], { String msg -> throw new RuntimeException(msg) })
+
+    def stubBuilder = stubGradleBuilder()
+    boolean failed = false
+    stubBuilder.use {
+      try {
+        runScript("testResources/$jenkinsFile")
+      } catch (Exception ignored) {
+        failed = true
+      }
+    }
+
+    assertThat(failed).isTrue()
+    assertThat(indexOf { it.methodName == 'sectionDeployToAKS' }).isGreaterThanOrEqualTo(0)
+    assertThat(stageNames()).doesNotContain('Create release')
+    assertThat(indexOf { it.methodName == 'sectionSyncBranchesWithMaster' }).isEqualTo(-1)
+  }
+}
+
+class withJavaPipelineWithParallelTestTrackRetryTests extends ReversedParallelTestTrackTests {
+  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrackAndPact.jenkins"
+
+  withJavaPipelineWithParallelTestTrackRetryTests() {
+    super("master", jenkinsFile)
+  }
+
+  @Test
+  void PactFlagLeftFalseByAnAttemptDoesNotLeakIntoARetry() {
+    def doneAtDeploy = []
+    int attempt = 0
+    helper.registerAllowedMethod("sectionDeployToAKS", [Map.class], { Map p ->
+      doneAtDeploy << p.appPipelineConfig.pactConsumerTestsDone
+      // the retry does not split, so nothing sets the flag again
+      p.appPipelineConfig.onlyDeploy = true
+    })
+    helper.registerAllowedMethod("retry", [LinkedHashMap.class, Closure.class], { Map ignored, Closure body ->
+      body.call()
+      body.call()
+    })
+    // first attempt: only the deploy track runs, leaving the flag false
+    helper.registerAllowedMethod("parallel", [Map.class], { Map branches ->
+      if (branches.containsKey("Build and deploy")) {
+        attempt++
+        branches["Build and deploy"].call()
+      }
+    })
+
+    def stubBuilder = stubGradleBuilder()
+    stubBuilder.use {
+      runScript("testResources/$jenkinsFile")
+    }
+
+    assertThat(attempt).isEqualTo(1)
+    assertThat(doneAtDeploy).containsExactly(false, true)
+  }
+}
+
+class withJavaPipelineWithParallelTestTrackSecurityFailureOnMasterTests extends ReversedParallelTestTrackTests {
+  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrack.jenkins"
+
+  withJavaPipelineWithParallelTestTrackSecurityFailureOnMasterTests() {
+    super("master", jenkinsFile)
+    registerParallel(["Security Checks", "Unit tests and Sonar scan", "Build and deploy"])
+    helper.registerAllowedMethod("securityCheck", [], { throw new RuntimeException("vulnerabilities") })
+    helper.registerAllowedMethod("error", [String.class], { String msg -> throw new RuntimeException(msg) })
+  }
+
+  @Test
+  void FailedSecurityChecksStopPromotionAndDeployment() {
+    def stubBuilder = new StubFor(GradleBuilder)
+    stubBuilder.demand.with {
+      setupToolVersion(0..2) {}
+      addVersionInfo(0..2) {}
+      build(0..2) {}
+      test(0..2) {}
+      securityCheck(0..2) { throw new RuntimeException("vulnerabilities") }
+      techStackMaintenance(0..2) {}
+      sonarScan(0..2) {}
+      checkContainerRuntimeVersion(0..2) {}
+      runConsumerTests(0..2) { a, b -> }
+    }
+
+    boolean failed = false
+    stubBuilder.use {
+      try {
+        runScript("testResources/$jenkinsFile")
+      } catch (Exception ignored) {
+        failed = true
+      }
+    }
+
+    assertThat(failed).isTrue()
+    def stages = stageNames()
+    assertThat(stages).contains('Docker Build')
+    assertThat(stages).doesNotContain('Tech Stack', 'Promote Docker Image', 'Create release')
+    assertThat(gateChecks).containsExactly(true)
+    assertThat(indexOf { it.methodName == 'sectionDeployToAKS' }).isEqualTo(-1)
+    assertThat(indexOf { it.methodName == 'sectionSyncBranchesWithMaster' }).isEqualTo(-1)
   }
 }

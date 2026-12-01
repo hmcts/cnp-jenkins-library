@@ -141,8 +141,8 @@ def call(type, String product, String component, Closure body) {
               } // end approvedDeploymentRepository
             }
 
-            // With the parallel test track, sectionBuildAndTest runs the non-prod deployments itself,
-            // alongside the tests, so prod only starts once both tracks have passed.
+            // sectionBuildAndTest runs the non-prod deployments itself, alongside the tests when the parallel
+            // test track is on, so prod only starts once both tracks have passed.
             def deploymentEnabled = sectionBuildAndTest(
               appPipelineConfig: pipelineConfig,
               pipelineCallbacksRunner: callbacksRunner,
@@ -151,12 +151,8 @@ def call(type, String product, String component, Closure body) {
               environment: primaryEnvironment,
               product: product,
               component: component,
-              afterBuild: pipelineConfig.parallelTestTrack ? deployBeforeProd : null
+              afterBuild: deployBeforeProd
             )
-
-            if (!pipelineConfig.parallelTestTrack) {
-              deployBeforeProd(deploymentEnabled)
-            }
 
             if (deploymentEnabled) {
               handleMasterProdDeployment(subscription, environment, aksSubscriptions, pipelineConfig, callbacksRunner, pipelineType, product, component)

@@ -27,6 +27,13 @@ def call(params) {
   def gradleAPI = new GradleAPI(this)
   boolean noSkipImgBuild = true
   boolean deploymentEnabled = false
+  boolean runsPactConsumerTests = false
+  boolean testTrackSplit = false
+  def branches = [failFast: false]
+
+  // The config outlives a retried pipeline attempt, so a flag left false by an earlier attempt must not leak.
+  config.pactConsumerTestsDone = true
+  config.securityChecksStatus = 'passed'
 
   stageWithAgent('Checkout', product) {
     checkoutScm(pipelineCallbacksRunner: pcr)
@@ -48,10 +55,10 @@ def call(params) {
   boolean dockerFileExists = fileExists('Dockerfile')
   warnAboutJitpackRemoval(product: product, component: component)
 
-  def unitTestsAndSonar = {
+  def unitTestsAndSonar = { boolean scopeSubscriptionEnv = false ->
     pcr.callAround('test') {
       timeoutWithMsg(time: 40, unit: 'MINUTES', action: 'test') {
-        withAcrClient(subscription){
+        withAcrClient(subscription, scopeSubscriptionEnv) {
           acr.login()
           builder.test()
         }
@@ -123,7 +130,7 @@ def call(params) {
   }
 
   def pactConsumerVerification = {
-    if (config.pactBrokerEnabled && config.pactConsumerTestsEnabled && !config.onlyDeploy) {
+    if (runsPactConsumerTests) {
       stageWithAgent("Pact Consumer Verification", product) {
         timeoutWithMsg(time: 20, unit: 'MINUTES', action: 'Pact Consumer Verification') {
           def version = env.GIT_COMMIT.length() > 7 ? env.GIT_COMMIT.substring(0, 7) : env.GIT_COMMIT
@@ -145,39 +152,87 @@ def call(params) {
     }
   }
 
-  // Runs in its own workspace so its Gradle build can't block the build-and-deploy track. The name has no "@",
+  // The test track runs in its own workspace so its Gradle build can't block the deploy track. The name has no "@",
   // which Docker Compose rejects in the project name it derives from the directory.
-  // Pact consumer tests go first because the track's can-i-deploy check waits for the published pacts.
+  // Pact consumer tests go first because the deploy track's can-i-deploy check waits for the published pacts.
   def testTrack = {
-    stageWithAgent('Unit tests and Sonar scan', product) {
-      ws("${env.WORKSPACE}-tests") {
-        try {
-          deleteDir()
-          checkout scm
-          def runTests = {
-            pactConsumerVerification()
-            config.pactConsumerTestsDone = true
-            unitTestsAndSonar()
-          }
-          if (fileExists('yarn.lock')) {
-            withBuildCache(config, false) {
+    withEnvironmentAgent(environment, product) {
+      withDockerAgent(product) {
+        ws("${env.WORKSPACE}-tests") {
+          try {
+            deleteDir()
+            checkout scm
+            builder.addVersionInfo()
+            def runTests = {
+              try {
+                pactConsumerVerification()
+              } finally {
+                config.pactConsumerTestsDone = true
+              }
+              stageWithAgent('Unit tests and Sonar scan', product) {
+                unitTestsAndSonar(true)
+              }
+              if (branches['Fortify scan']) {
+                stageWithAgent('Fortify scan', product, branches['Fortify scan'])
+              }
+            }
+            if (fileExists('yarn.lock')) {
+              withBuildCache(config, false) {
+                runTests()
+              }
+            } else {
               runTests()
             }
-          } else {
-            runTests()
+          } catch (err) {
+            archiveBuildOutputs()
+            throw err
+          } finally {
+            config.pactConsumerTestsDone = true
+            if (env.KEEP_DIR_FOR_DEBUGGING != "true") {
+              deleteDir()
+            }
           }
-        } catch (err) {
-          archiveBuildOutputs()
-          throw err
-        } finally {
-          deleteDir()
         }
       }
     }
   }
 
-  boolean testTrackSplit = false
-  boolean afterBuildDone = false
+  // Runs beside the docker build, which uploads the main workspace as its context, so it must not delete the
+  // dependency-check files itself. The deploy track does that once both have finished.
+  def securityTrack = {
+    withEnvironmentAgent(environment, product) {
+      try {
+        stageWithAgent('Security Checks', product, branches['Security Checks'])
+        config.securityChecksStatus = 'passed'
+      } catch (err) {
+        config.securityChecksStatus = 'failed'
+        throw err
+      }
+      stageWithAgent('Tech Stack', product, branches['Tech Stack'])
+    }
+  }
+
+  def deployTrack = {
+    withEnvironmentAgent(environment, product) {
+      if (branches['Docker Build']) {
+        stageWithAgent('Docker Build', product, branches['Docker Build'])
+      }
+      if (branches['Docker Test Build']) {
+        stageWithAgent('Docker Test Build', product, branches['Docker Test Build'])
+      }
+
+      waitUntil(initialRecurrencePeriod: 5000, quiet: true) { config.securityChecksStatus != 'pending' }
+      if (config.securityChecksStatus == 'failed') {
+        error 'Security Checks failed, not deploying'
+      }
+
+      // files related to dependency checking that are not needed for the rest of the pipeline
+      // they must be gone before the docker build context is uploaded, and only now is the build finished
+      sh "rm -f new_vulnerabilities unneeded_suppressions sorted-yarn-audit-issues sorted-yarn-audit-known-issues active_suppressions unused_suppressions depsProc languageProc || true"
+      promoteDockerImage()
+    }
+    afterBuild(deploymentEnabled)
+  }
 
   stage('ACR Migration Check') {
     warnAboutOldAcrReferences(env.GIT_URL ?: 'unknown')
@@ -206,10 +261,7 @@ def call(params) {
         }
       }
 
-      def branches = [failFast: false]
-      if (!config.parallelTestTrack) {
-        branches["Unit tests and Sonar scan"] = unitTestsAndSonar
-      }
+      branches["Unit tests and Sonar scan"] = unitTestsAndSonar
       branches["Security Checks"] = {
         pcr.callAround('securitychecks') {
           builder.securityCheck()
@@ -341,8 +393,9 @@ def call(params) {
     }
 
       testTrackSplit = config.parallelTestTrack && noSkipImgBuild && !config.onlyDeploy
+      runsPactConsumerTests = config.pactBrokerEnabled && config.pactConsumerTestsEnabled && !config.onlyDeploy
 
-      def staticChecks = {
+      if (!testTrackSplit) {
         stageWithAgent("Static checks / Container build", product) {
           when(noSkipImgBuild) {
             parallel branches
@@ -354,35 +407,32 @@ def call(params) {
             sh "rm -f new_vulnerabilities unneeded_suppressions sorted-yarn-audit-issues sorted-yarn-audit-known-issues active_suppressions unused_suppressions depsProc languageProc || true"
           }
         }
-      }
-
-      if (testTrackSplit) {
-        config.pactConsumerTestsDone = !config.pactConsumerTestsEnabled || config.onlyDeploy || !config.pactBrokerEnabled
-        def tracks = [failFast: true]
-        tracks["Unit tests and Sonar scan"] = testTrack
-        tracks["Build and deploy"] = {
-          staticChecks()
-          promoteDockerImage()
-          afterBuildDone = true
-          if (afterBuild) {
-            afterBuild(deploymentEnabled)
-          }
-        }
-        parallel tracks
-        createRelease()
-      } else {
-        staticChecks()
         createRelease()
         promoteDockerImage()
       }
     }
 
-    if (!testTrackSplit) {
+    if (testTrackSplit) {
+      config.pactConsumerTestsDone = !runsPactConsumerTests
+      config.securityChecksStatus = 'pending'
+
+      // On master and auto-deploy branches the deploy track must finish its non-prod work even if the tests fail:
+      // aborting it mid terraform apply or helm upgrade would leave the environment half deployed.
+      def tracks = [failFast: projectBranch.isPR() || projectBranch.isPreview()]
+      tracks["Unit tests and Sonar scan"] = testTrack
+      tracks["Security Checks"] = securityTrack
+      tracks["Build and deploy"] = deployTrack
+      parallel tracks
+
+      withEnvironmentAgent(environment, product) {
+        createRelease()
+      }
+    } else {
       pactConsumerVerification()
     }
   }
 
-  if (!afterBuildDone && afterBuild) {
+  if (!testTrackSplit && afterBuild) {
     afterBuild(deploymentEnabled)
   }
   return deploymentEnabled
