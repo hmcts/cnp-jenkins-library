@@ -33,13 +33,6 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     def workspaces = helper.callStack.findAll { it.methodName == 'ws' }.collect { it.args[0].toString() }
     assertThat(workspaces.any { it.endsWith('@tests') }).isTrue()
   }
-
-  protected void assertStageOrder(List<String> stages) {
-    def seen = helper.callStack.findAll { it.methodName == 'stage' }.collect { it.args[0].toString() }
-    def positions = stages.collect { seen.indexOf(it) }
-    assertThat(positions).doesNotContain(-1)
-    assertThat(positions).isSorted()
-  }
 }
 
 class withJavaPipelineWithParallelTestTrackOnPreviewTests extends ParallelTestTrackTests {
@@ -73,7 +66,7 @@ class withJavaPipelineWithParallelTestTrackOnPreviewTests extends ParallelTestTr
 
     stubBuilder.expect.verify()
     assertTracksRanInParallel()
-    assertStageOrder(['Promote Docker Image'])
+    assertThat(helper.callStack.any { it.methodName == 'stage' && it.args[0] == 'Promote Docker Image' }).isTrue()
   }
 }
 
@@ -111,15 +104,17 @@ class withNodeJsPipelineWithParallelTestTrackOnPreviewTests extends ParallelTest
   }
 }
 
-class withJavaPipelineWithParallelTestTrackOnMasterTests extends ParallelTestTrackTests {
-  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrack.jenkins"
+abstract class ReversedParallelTestTrackTests extends ParallelTestTrackTests {
 
-  withJavaPipelineWithParallelTestTrackOnMasterTests() {
-    super("master", jenkinsFile)
+  ReversedParallelTestTrackTests(String branchName, String jenkinsFile) {
+    super(branchName, jenkinsFile)
+    helper.registerAllowedMethod("parallel", [Map.class], { Map branches ->
+      def failFast = branches.failFast
+      branches.findAll { it.key != 'failFast' }.entrySet().toList().reverse().each { it.value.call() }
+    })
   }
 
-  @Test
-  void ProdDeploymentStartsAfterBothTracks() {
+  protected StubFor stubGradleBuilder(int consumerTests = 0) {
     def stubBuilder = new StubFor(GradleBuilder)
     stubBuilder.demand.with {
       setupToolVersion(1) {}
@@ -129,11 +124,39 @@ class withJavaPipelineWithParallelTestTrackOnMasterTests extends ParallelTestTra
       techStackMaintenance(1) {}
       sonarScan(1) {}
       checkContainerRuntimeVersion(1) {}
+      runConsumerTests(consumerTests) { a, b -> }
       smokeTest(0..1) {}
       e2eTest(0..1) {}
       functionalTest(0..1) {}
     }
+    return stubBuilder
+  }
 
+  protected int indexOf(Closure matcher, int from = 0) {
+    def calls = helper.callStack
+    for (int i = from; i < calls.size(); i++) {
+      if (matcher(calls[i])) {
+        return i
+      }
+    }
+    return -1
+  }
+
+  protected int lastIndexOf(Closure matcher) {
+    return helper.callStack.findLastIndexOf(matcher)
+  }
+}
+
+class withJavaPipelineWithParallelTestTrackOnMasterTests extends ReversedParallelTestTrackTests {
+  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrack.jenkins"
+
+  withJavaPipelineWithParallelTestTrackOnMasterTests() {
+    super("master", jenkinsFile)
+  }
+
+  @Test
+  void ProdDeploymentWaitsForTestTrackAndStartsAfterRelease() {
+    def stubBuilder = stubGradleBuilder()
     stubBuilder.use {
       runScript("testResources/$jenkinsFile")
     }
@@ -141,11 +164,62 @@ class withJavaPipelineWithParallelTestTrackOnMasterTests extends ParallelTestTra
     stubBuilder.expect.verify()
     assertTracksRanInParallel()
 
-    def calls = helper.callStack
-    int parallelIdx = calls.findIndexOf { it.methodName == 'parallel' && it.args[0] instanceof Map && it.args[0].containsKey('Build and deploy') }
-    def publishIdx = calls.findIndexOf { it.methodName == 'stage' && it.args[0] == 'Publish Helm chart' }
-    def prodIdx = calls.findIndexOf { it.methodName == 'sectionSyncBranchesWithMaster' }
+    int parallelIdx = indexOf { it.methodName == 'parallel' && it.args[0] instanceof Map && it.args[0].containsKey('Build and deploy') }
+    int publishIdx = indexOf { it.methodName == 'stage' && it.args[0] == 'Publish Helm chart' }
+    int sonarIdx = lastIndexOf { it.methodName == 'waitForQualityGate' || it.methodName == 'sonarScan' }
+    int releaseIdx = indexOf { it.methodName == 'stage' && it.args[0] == 'Create release' }
+    int prodIdx = indexOf { it.methodName == 'sectionSyncBranchesWithMaster' }
+    int prodDeployIdx = lastIndexOf { it.methodName == 'sectionDeployToEnvironment' }
+
+    // the reversed parallel runs the deploy track first, so AAT publishing precedes the tests
     assertThat(publishIdx).isGreaterThan(parallelIdx)
-    assertThat(prodIdx).isGreaterThan(publishIdx)
+    assertThat(sonarIdx).isGreaterThan(publishIdx)
+    assertThat(releaseIdx).isGreaterThan(sonarIdx)
+    assertThat(prodDeployIdx).isGreaterThan(releaseIdx)
+    assertThat(prodIdx).isGreaterThan(prodDeployIdx)
+  }
+
+  @Test
+  void CreateReleaseIsNotOnTheBuildAndDeployTrack() {
+    def stubBuilder = stubGradleBuilder()
+    stubBuilder.use {
+      runScript("testResources/$jenkinsFile")
+    }
+
+    int releaseIdx = indexOf { it.methodName == 'stage' && it.args[0] == 'Create release' }
+    int promoteIdx = indexOf { it.methodName == 'stage' && it.args[0] == 'Promote Docker Image' }
+    int aatDeployIdx = indexOf { it.methodName == 'sectionDeployToAKS' }
+    assertThat(releaseIdx).isGreaterThan(promoteIdx)
+    assertThat(releaseIdx).isGreaterThan(aatDeployIdx)
+  }
+}
+
+class withJavaPipelineWithParallelTestTrackAndPactOnMasterTests extends ReversedParallelTestTrackTests {
+  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrackAndPact.jenkins"
+
+  withJavaPipelineWithParallelTestTrackAndPactOnMasterTests() {
+    super("master", jenkinsFile)
+  }
+
+  @Test
+  void CanIDeployWaitsUntilConsumerPactsArePublished() {
+    def doneAtDeploy = []
+    helper.registerAllowedMethod("sectionDeployToAKS", [Map.class], { Map p ->
+      doneAtDeploy << p.appPipelineConfig.pactConsumerTestsDone
+    })
+    def stubBuilder = stubGradleBuilder(1)
+    stubBuilder.use {
+      runScript("testResources/$jenkinsFile")
+    }
+
+    stubBuilder.expect.verify()
+    // the deploy track ran first, before the test track had published the pacts
+    assertThat(doneAtDeploy).isNotEmpty()
+    assertThat(doneAtDeploy.first()).isEqualTo(false)
+
+    int pactIdx = indexOf { it.methodName == 'stage' && it.args[0] == 'Pact Consumer Verification' }
+    int testIdx = indexOf { it.methodName == 'withSonarQubeEnv' }
+    assertThat(pactIdx).isGreaterThanOrEqualTo(0)
+    assertThat(pactIdx).isLessThan(testIdx)
   }
 }

@@ -1,0 +1,18 @@
+#!groovy
+
+@Library("Infrastructure")
+
+import uk.gov.hmcts.contino.AppPipelineDsl.PactRoles as PactRoles
+
+def product = "product"
+
+def app = "app"
+
+withPipeline('java', product, app) {
+  enableParallelTestTrack()
+  releaseOnMerge()
+  enablePactAs([
+    PactRoles.CONSUMER,
+    PactRoles.CONSUMER_DEPLOY_CHECK
+  ])
+}

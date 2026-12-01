@@ -99,6 +99,9 @@ def call(params) {
     }
     withSubscriptionLogin(subscription) {
     if (config.pactBrokerEnabled && config.pactConsumerCanIDeployEnabled && !config.onlyDeploy) {
+      if (config.parallelTestTrack) {
+        waitUntil(initialRecurrencePeriod: 5000, quiet: true) { config.pactConsumerTestsDone }
+      }
       stageWithEnvironmentAgent("Pact Consumer Can I Deploy", product, environment) {
         builder.runConsumerCanIDeploy()
       }

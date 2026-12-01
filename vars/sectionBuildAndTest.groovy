@@ -145,23 +145,29 @@ def call(params) {
     }
   }
 
-  // Runs in its own workspace so its Gradle build can't block the build-and-deploy track, which
-  // keeps the main workspace and the GRADLE_USER_HOME set up by withBuildCache.
+  // Runs in its own workspace so its Gradle build can't block the build-and-deploy track.
+  // Pact consumer tests go first because the track's can-i-deploy check waits for the published pacts.
   def testTrack = {
-    String mainWorkspace = env.WORKSPACE
-    boolean sharedGradleHome = fileExists('gradlew')
     stageWithAgent('Unit tests and Sonar scan', product) {
-      ws("${mainWorkspace}@tests") {
+      ws("${env.WORKSPACE}@tests") {
         try {
           deleteDir()
           checkout scm
-          def trackEnv = sharedGradleHome ? ["GRADLE_USER_HOME=${mainWorkspace}/.gradle-user-home".toString()] : []
-          withEnv(trackEnv) {
-            withBuildCache(config, false) {
-              unitTestsAndSonar()
-              pactConsumerVerification()
-            }
+          def runTests = {
+            pactConsumerVerification()
+            config.pactConsumerTestsDone = true
+            unitTestsAndSonar()
           }
+          if (fileExists('yarn.lock')) {
+            withBuildCache(config, false) {
+              runTests()
+            }
+          } else {
+            runTests()
+          }
+        } catch (err) {
+          archiveBuildOutputs()
+          throw err
         } finally {
           deleteDir()
         }
@@ -350,18 +356,19 @@ def call(params) {
       }
 
       if (testTrackSplit) {
+        config.pactConsumerTestsDone = !config.pactConsumerTestsEnabled || config.onlyDeploy || !config.pactBrokerEnabled
         def tracks = [failFast: true]
         tracks["Unit tests and Sonar scan"] = testTrack
         tracks["Build and deploy"] = {
-            staticChecks()
-            createRelease()
-            promoteDockerImage()
-            afterBuildDone = true
-            if (afterBuild) {
-              afterBuild(deploymentEnabled)
-            }
+          staticChecks()
+          promoteDockerImage()
+          afterBuildDone = true
+          if (afterBuild) {
+            afterBuild(deploymentEnabled)
+          }
         }
         parallel tracks
+        createRelease()
       } else {
         staticChecks()
         createRelease()

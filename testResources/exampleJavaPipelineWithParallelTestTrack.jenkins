@@ -9,4 +9,5 @@ def app = "app"
 
 withPipeline('java', product, app) {
   enableParallelTestTrack()
+  releaseOnMerge()
 }
