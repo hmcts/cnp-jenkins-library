@@ -155,59 +155,64 @@ def call(params) {
   // which Docker Compose rejects in the project name it derives from the directory.
   // Pact consumer tests go first because the deploy track's can-i-deploy check waits for the published pacts.
   def testTrack = {
-    withEnvironmentAgent(environment, product) {
-      withDockerAgent(product) {
-        ws("${env.WORKSPACE}-tests") {
-          try {
-            deleteDir()
-            checkout scm
-            builder.addVersionInfo()
-            def runTests = {
-              try {
-                pactConsumerVerification()
-              } finally {
-                parallelTracks.setPactsPublished()
+    try {
+      withEnvironmentAgent(environment, product) {
+        withDockerAgent(product) {
+          ws("${env.WORKSPACE}-tests") {
+            try {
+              deleteDir()
+              checkout scm
+              builder.addVersionInfo()
+              def runTests = {
+                try {
+                  pactConsumerVerification()
+                } finally {
+                  parallelTracks.setPactsPublished()
+                }
+                stageWithAgent('Unit tests and Sonar scan', product) {
+                  unitTestsAndSonar(true)
+                }
+                if (branches['Fortify scan']) {
+                  stageWithAgent('Fortify scan', product, branches['Fortify scan'])
+                }
               }
-              stageWithAgent('Unit tests and Sonar scan', product) {
-                unitTestsAndSonar(true)
-              }
-              if (branches['Fortify scan']) {
-                stageWithAgent('Fortify scan', product, branches['Fortify scan'])
-              }
-            }
-            if (fileExists('yarn.lock')) {
-              withBuildCache(config, false) {
+              if (fileExists('yarn.lock')) {
+                withBuildCache(config, false) {
+                  runTests()
+                }
+              } else {
                 runTests()
               }
-            } else {
-              runTests()
-            }
-          } catch (err) {
-            archiveBuildOutputs()
-            throw err
-          } finally {
-            parallelTracks.setPactsPublished()
-            if (env.KEEP_DIR_FOR_DEBUGGING != "true") {
-              deleteDir()
+            } catch (err) {
+              archiveBuildOutputs()
+              throw err
+            } finally {
+              if (env.KEEP_DIR_FOR_DEBUGGING != "true") {
+                deleteDir()
+              }
             }
           }
         }
       }
+    } finally {
+      parallelTracks.setPactsPublished()
     }
   }
 
   // Runs beside the docker build, which uploads the main workspace as its context, so it must not delete the
   // dependency-check files itself. The deploy track does that once both have finished.
   def securityTrack = {
-    withEnvironmentAgent(environment, product) {
-      try {
+    try {
+      withEnvironmentAgent(environment, product) {
         stageWithAgent('Security Checks', product, branches['Security Checks'])
         parallelTracks.setSecurityPassed()
-      } catch (err) {
-        parallelTracks.setSecurityFailed()
-        throw err
+        stageWithAgent('Tech Stack', product, branches['Tech Stack'])
       }
-      stageWithAgent('Tech Stack', product, branches['Tech Stack'])
+    } catch (err) {
+      if (!parallelTracks.isSecurityDone()) {
+        parallelTracks.setSecurityFailed()
+      }
+      throw err
     }
   }
 
@@ -220,7 +225,9 @@ def call(params) {
         stageWithAgent('Docker Test Build', product, branches['Docker Test Build'])
       }
 
-      waitUntil(initialRecurrencePeriod: 5000, quiet: true) { parallelTracks.isSecurityDone() }
+      timeoutWithMsg(time: 15, unit: 'MINUTES', action: 'Waiting for Security Checks') {
+        waitUntil(initialRecurrencePeriod: 5000, quiet: true) { parallelTracks.isSecurityDone() }
+      }
       if (parallelTracks.hasSecurityFailed()) {
         error 'Security Checks failed, not deploying'
       }
@@ -246,7 +253,7 @@ def call(params) {
             warnAboutAADIdentityPreviewHack product: product, component: component
           }
         }
-        
+
         // always build master and demo as we currently do not deploy an image there
         boolean envSub = autoDeployEnvironment() != null
         when(noSkipImgBuild || projectBranch.isMaster() || envSub) {
@@ -357,7 +364,7 @@ def call(params) {
         if (onlyDeployLabels.contains('only_deploy')) {
           echo 'only_deploy label found, skipping build and tests'
           config.onlyDeploy = true
-        }      
+        }
       }
 
       if (config.fortifyScan && branches["Fortify scan"] == null) {
