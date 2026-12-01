@@ -18,11 +18,11 @@ class ParallelTracks implements Serializable {
     this.published = !pactsToPublish
   }
 
-  void securityPassed() {
+  void setSecurityPassed() {
     securityStatus = PASSED
   }
 
-  void securityFailed() {
+  void setSecurityFailed() {
     securityStatus = FAILED
   }
 
@@ -30,15 +30,15 @@ class ParallelTracks implements Serializable {
     return securityStatus != PENDING
   }
 
-  boolean didSecurityFail() {
+  boolean hasSecurityFailed() {
     return securityStatus == FAILED
   }
 
-  void pactsPublished() {
+  void setPactsPublished() {
     published = true
   }
 
-  boolean arePactsPublished() {
+  boolean hasPactsPublished() {
     return published
   }
 }

@@ -9,43 +9,43 @@ class ParallelTracksTest extends Specification {
       def tracks = new ParallelTracks(false)
     expect:
       !tracks.isSecurityDone()
-      !tracks.didSecurityFail()
+      !tracks.hasSecurityFailed()
   }
 
   def "security passing is done and not failed"() {
     given:
       def tracks = new ParallelTracks(false)
     when:
-      tracks.securityPassed()
+      tracks.setSecurityPassed()
     then:
       tracks.isSecurityDone()
-      !tracks.didSecurityFail()
+      !tracks.hasSecurityFailed()
   }
 
   def "security failing is done and failed"() {
     given:
       def tracks = new ParallelTracks(false)
     when:
-      tracks.securityFailed()
+      tracks.setSecurityFailed()
     then:
       tracks.isSecurityDone()
-      tracks.didSecurityFail()
+      tracks.hasSecurityFailed()
   }
 
   def "pacts to publish are unpublished until marked"() {
     given:
       def tracks = new ParallelTracks(true)
     expect:
-      !tracks.arePactsPublished()
+      !tracks.hasPactsPublished()
     when:
-      tracks.pactsPublished()
+      tracks.setPactsPublished()
     then:
-      tracks.arePactsPublished()
+      tracks.hasPactsPublished()
   }
 
   def "nothing to publish counts as published"() {
     expect:
-      new ParallelTracks(false).arePactsPublished()
+      new ParallelTracks(false).hasPactsPublished()
   }
 
   def "instances do not share state"() {
@@ -53,10 +53,10 @@ class ParallelTracksTest extends Specification {
       def first = new ParallelTracks(true)
       def second = new ParallelTracks(true)
     when:
-      first.pactsPublished()
-      first.securityFailed()
+      first.setPactsPublished()
+      first.setSecurityFailed()
     then:
-      !second.arePactsPublished()
+      !second.hasPactsPublished()
       !second.isSecurityDone()
   }
 }

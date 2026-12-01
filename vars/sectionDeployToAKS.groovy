@@ -100,7 +100,7 @@ def call(params) {
     withSubscriptionLogin(subscription) {
     if (config.pactBrokerEnabled && config.pactConsumerCanIDeployEnabled && !config.onlyDeploy) {
       if (params.parallelTracks) {
-        waitUntil(initialRecurrencePeriod: 5000, quiet: true) { params.parallelTracks.arePactsPublished() }
+        waitUntil(initialRecurrencePeriod: 5000, quiet: true) { params.parallelTracks.hasPactsPublished() }
       }
       stageWithEnvironmentAgent("Pact Consumer Can I Deploy", product, environment) {
         builder.runConsumerCanIDeploy()

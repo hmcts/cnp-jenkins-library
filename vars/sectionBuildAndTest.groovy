@@ -166,7 +166,7 @@ def call(params) {
               try {
                 pactConsumerVerification()
               } finally {
-                parallelTracks.pactsPublished()
+                parallelTracks.setPactsPublished()
               }
               stageWithAgent('Unit tests and Sonar scan', product) {
                 unitTestsAndSonar(true)
@@ -186,7 +186,7 @@ def call(params) {
             archiveBuildOutputs()
             throw err
           } finally {
-            parallelTracks.pactsPublished()
+            parallelTracks.setPactsPublished()
             if (env.KEEP_DIR_FOR_DEBUGGING != "true") {
               deleteDir()
             }
@@ -202,9 +202,9 @@ def call(params) {
     withEnvironmentAgent(environment, product) {
       try {
         stageWithAgent('Security Checks', product, branches['Security Checks'])
-        parallelTracks.securityPassed()
+        parallelTracks.setSecurityPassed()
       } catch (err) {
-        parallelTracks.securityFailed()
+        parallelTracks.setSecurityFailed()
         throw err
       }
       stageWithAgent('Tech Stack', product, branches['Tech Stack'])
@@ -221,7 +221,7 @@ def call(params) {
       }
 
       waitUntil(initialRecurrencePeriod: 5000, quiet: true) { parallelTracks.isSecurityDone() }
-      if (parallelTracks.didSecurityFail()) {
+      if (parallelTracks.hasSecurityFailed()) {
         error 'Security Checks failed, not deploying'
       }
 
