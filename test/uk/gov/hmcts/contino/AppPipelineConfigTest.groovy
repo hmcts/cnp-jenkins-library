@@ -42,6 +42,8 @@ class AppPipelineConfigTest extends Specification {
       assertThat(pipelineConfig.pactConsumerTestsEnabled).isFalse()
       assertThat(pipelineConfig.pactConsumerCanIDeployEnabled).isFalse()
       assertThat(pipelineConfig.buildCache).isTrue()
+      assertThat(pipelineConfig.unitTests).isTrue()
+      assertThat(pipelineConfig.sonarScan).isTrue()
   }
 
   def "ensure securityScan can be set in steps"() {
@@ -267,6 +269,20 @@ class AppPipelineConfigTest extends Specification {
       dsl.disableBuildCache()
     then:
       assertThat(pipelineConfig.buildCache).isFalse()
+  }
+
+  def "ensure disable unit tests"() {
+    when:
+      dsl.disableUnitTests()
+    then:
+      assertThat(pipelineConfig.unitTests).isFalse()
+  }
+
+  def "ensure disable sonar scan"() {
+    when:
+      dsl.disableSonarScan()
+    then:
+      assertThat(pipelineConfig.sonarScan).isFalse()
   }
 
   def "ensure enable pact broker deployment check"() {

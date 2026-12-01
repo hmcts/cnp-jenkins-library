@@ -190,6 +190,20 @@ withPipeline(type, product, component) {
 }
 ```
 
+#### Unit tests and Sonar scan
+
+The "Unit tests and Sonar scan" branch runs the build's tests, then a Sonar analysis that waits for its quality gate.
+A repo that runs either of them elsewhere, such as in GitHub Actions, can skip them, on every branch or only on some:
+```groovy
+withPipeline(type, product, component) {
+  onPR {
+    disableUnitTests()
+    disableSonarScan()
+  }
+}
+```
+Each switch is independent: with only `disableSonarScan()`, the tests still run.
+
 #### Branch and Environment Mapping
 The opinionated pipeline uses the following branch mapping to deploy applications to different environments.
 

@@ -67,22 +67,26 @@ def call(type, String product, String component, String s2sServiceName, String t
 
       parallel(
         'Unit tests and Sonar scan': {
-          pcr.callAround('test') {
-            timeoutWithMsg(time: 20, unit: 'MINUTES', action: 'test') {
-              builder.test()
+          if (pipelineConfig.unitTests) {
+            pcr.callAround('test') {
+              timeoutWithMsg(time: 20, unit: 'MINUTES', action: 'test') {
+                builder.test()
+              }
             }
           }
 
-          pcr.callAround('sonarscan') {
-            pluginActive('sonar') {
-              withSonarQubeEnv("SonarQube") {
-                builder.sonarScan()
-              }
+          if (pipelineConfig.sonarScan) {
+            pcr.callAround('sonarscan') {
+              pluginActive('sonar') {
+                withSonarQubeEnv("SonarQube") {
+                  builder.sonarScan()
+                }
 
-              timeoutWithMsg(time: 30, unit: 'MINUTES', action: 'Sonar Scan') {
-                def qg = waitForQualityGate()
-                if (qg.status != 'OK') {
-                  error "Pipeline aborted due to quality gate failure: ${qg.status}"
+                timeoutWithMsg(time: 30, unit: 'MINUTES', action: 'Sonar Scan') {
+                  def qg = waitForQualityGate()
+                  if (qg.status != 'OK') {
+                    error "Pipeline aborted due to quality gate failure: ${qg.status}"
+                  }
                 }
               }
             }

@@ -156,6 +156,14 @@ class AppPipelineDsl extends CommonPipelineDsl implements Serializable {
     config.buildCache = false
   }
 
+  void disableUnitTests() {
+    config.unitTests = false
+  }
+
+  void disableSonarScan() {
+    config.sonarScan = false
+  }
+
   void enablePerformanceTestStages(Map params = [:]) {
     config.performanceTestStages = true
     config.performanceTestStagesTimeout = params.timeout ?: 15
