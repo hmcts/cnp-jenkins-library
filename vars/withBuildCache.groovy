@@ -1,6 +1,11 @@
 #!groovy
 
 def call(config, Closure body) {
+  call(config, true, body)
+}
+
+// includeGradle=false leaves GRADLE_USER_HOME alone, for callers that share the workspace env with other branches
+def call(config, boolean includeGradle, Closure body) {
   if (!config.buildCache) {
     body()
     return
@@ -39,7 +44,7 @@ def call(config, Closure body) {
     }
   }
 
-  if (fileExists('gradlew')) {
+  if (includeGradle && fileExists('gradlew')) {
     env.GRADLE_USER_HOME = "${env.WORKSPACE}/.gradle-user-home"
     caches.addAll([
       arbitraryFileCache(
