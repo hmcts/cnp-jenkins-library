@@ -3,16 +3,13 @@ package uk.gov.hmcts.contino
 class RateLimitedGithub implements Serializable {
 
   // List of various Github Apps to distribute requests across, these must exist as credentials within Jenkins!
+  // Tag credentials to be used after this is done: https://hmcts.atlassian.net/browse/DTSPO-36370
+  // SSH credentials to be used after this is done: https://hmcts.atlassian.net/browse/DTSPO-36530
   private static final Map<String, List<String>> POOLS = [
-    'tag-verification': [
-      'hmcts-jenkins-tag-verification',
-      'hmcts-jenkins-tag-verification-2',
-      'hmcts-jenkins-tag-verification-3'
-    ],
-    'allowed-branches': [
-      'hmcts-jenkins-allowed-branches',
-      'hmcts-jenkins-allowed-branches-2',
-      'hmcts-jenkins-allowed-branches-3'
+    'sds': [
+      'hmcts-jenkins-sds',
+      'hmcts-jenkins-sds-2',
+      'hmcts-jenkins-sds-3'
     ],
     'a-to-c': [
       'hmcts-jenkins-a-to-c',
@@ -43,72 +40,112 @@ class RateLimitedGithub implements Serializable {
       this.steps?.echo("Selected Github App credential: '${credentialsId}'")
       return credentialsId
     }
-    String selectedCredentialId = pool[choosePrimaryOrSecondary(credentialsId)]
+    String selectedCredentialId = pool[chooseDistributedCredentialIndex(credentialsId, pool.size())]
     this.steps?.echo("Selected Github App credential: '${selectedCredentialId}'")
     return selectedCredentialId
   }
 
-  protected int choosePrimaryOrSecondary(String credentialsId) {
-    String key = this.steps?.env?.GIT_URL ?
-      this.steps.env.GIT_URL.toString() :
-      (this.steps?.env?.JOB_NAME ?: credentialsId).toString()
+  protected int chooseDistributedCredentialIndex(String credentialsId, int poolSize) {
+    String key = this.steps?.env?.GIT_URL ? this.steps.env.GIT_URL.toString() : (this.steps?.env?.JOB_NAME ?: credentialsId).toString()
+
     return new BigInteger(
+      /* Take identifiers like pipeline names, repo namnes or even the credential name and turn it into a pseudo-random sha-256 key
+         Because it is pseudo-randomly distributed it should spread be spread evenly, so e.g. for 3 values it should give one of them about 1/3 of the time
+         This way we can distribute across each github app roughly 1/3 of the time and avoid having to implement complicated pool management
+         So we effectively triple the rate limit from 15,000 to 45,000 per hour
+         This coupled with dedicated SDS app and some checks specific apps should hopefully resolve rate limiting issues for a long time */
       java.security.MessageDigest.getInstance('SHA-256')
         .digest(key.getBytes('UTF-8'))
-    ).abs().mod(BigInteger.valueOf(2)).intValue()
+    ).abs().mod(BigInteger.valueOf(poolSize)).intValue()
   }
 
   def getWithDistributedCredentials(String credentialsId, Map params) {
-    return request(credentialsId, params, 'GET', true)
+    return requestWithRetry(credentialsId, params, 'GET')
   }
 
   def headWithDistributedCredentials(String credentialsId, Map params) {
-    return request(credentialsId, params, 'HEAD', true)
+    return requestWithRetry(credentialsId, params, 'HEAD')
   }
 
   def postWithDistributedCredentials(String credentialsId, Map params) {
-    return request(credentialsId, params, 'POST', false)
+    return requestWithNoRetry(credentialsId, params, 'POST')
   }
 
   def putWithDistributedCredentials(String credentialsId, Map params) {
-    return request(credentialsId, params, 'PUT', false)
+    return requestWithNoRetry(credentialsId, params, 'PUT')
   }
 
   def patchWithDistributedCredentials(String credentialsId, Map params) {
-    return request(credentialsId, params, 'PATCH', false)
+    return requestWithNoRetry(credentialsId, params, 'PATCH')
   }
 
   def deleteWithDistributedCredentials(String credentialsId, Map params) {
-    return request(credentialsId, params, 'DELETE', false)
+    return requestWithNoRetry(credentialsId, params, 'DELETE')
   }
 
-  private def request(String credentialsId, Map params, String method, boolean allowRetry) {
-    List<String> pool = resolvePool(credentialsId)
-    String selected = getDistributedCredentialId(credentialsId)
+  private def requestWithNoRetry(String credentialsId, Map params, String method) {
     Map request = new LinkedHashMap(params)
     request.httpMode = method
-    request.authentication = selected
-    if (!allowRetry || pool.isEmpty()) {
-      def response = this.steps.httpRequest(request)
-      if (isHttpError(response) && params.validResponseCodes && isStatusAllowed(response.status, params.validResponseCodes)) {
-        return response
-      }
-      if (isHttpError(response) && params.validResponseCodes) {
-        throw httpError(response)
-      }
-      return response
-    }
-
+    List<String> pool = resolvePool(credentialsId)
+   if (pool.isEmpty()) {
+     this.steps?.echo("No distributed credentials found for '${credentialsId}', using the provided credential directly.")
+     request.authentication = credentialsId
+   } else {
+    this.steps?.echo("Using distributed credential from pool for '${credentialsId}'")
+    request.authentication = getDistributedCredentialId(credentialsId)
+   }
     request.validResponseCodes = '100:599'
     def response = this.steps.httpRequest(request)
-    if (isCoreRateLimitExhausted(response)) {
-      request.authentication = pool[2]
+    return validateResponse(response, params.validResponseCodes)
+  }
+
+  private def requestWithRetry(String credentialsId, Map params, String method) {
+    Map request = new LinkedHashMap(params)
+    request.httpMode = method
+    request.validResponseCodes = '100:599'
+    List<String> pool = resolvePool(credentialsId)
+    def response
+    if (pool.isEmpty()) {
+      this.steps?.echo("No distributed credentials found for '${credentialsId}', using the provided credential directly.")
+      request.authentication = credentialsId
       response = this.steps.httpRequest(request)
+    } else {
+      def selectedCredential = getDistributedCredentialId(credentialsId)
+      def selectedCredentialIndex = pool.indexOf(selectedCredential)
+
+      for (int attempt = 0; attempt < pool.size(); attempt++) {
+        /* use modulo to cycle through the pool of credentials after initial fails e.g. if pool size is 3 and selectedCredentialIndex is 0:
+           attempt 0 -> (0 + 0) % 3 = 0
+           attempt 1 -> (1 + 0) % 3 = 1
+           attempt 2 -> (2 + 0) % 3 = 2
+        */
+        int retryCredentialIndex = (attempt + selectedCredentialIndex) % pool.size()
+        String retryCredentialId = pool[retryCredentialIndex]
+        request.authentication = retryCredentialId
+
+        def attemptNumber = attempt + 1
+        this.steps?.echo("Trying Github App credential: '${credentialsId}' (${attemptNumber} credential tried, out of ${pool.size()})")
+
+        response = this.steps.httpRequest(request)
+        def isLimitExhausted = isCoreRateLimitExhausted(response)
+        this.steps?.echo("Response status: ${response.status}, Core rate limit exhausted: ${isLimitExhausted}")
+
+        if (!isLimitExhausted) {
+          break
+        }
+      }
     }
-    if (isHttpError(response) && !isStatusAllowed(response.status, params.validResponseCodes)) {
-      throw httpError(response)
+    return validateResponse(response, params.validResponseCodes)
+  }
+
+  private def validateResponse(def response, def validResponseCodes) {
+    if (!isHttpError(response)) {
+      return response
     }
-    return response
+    if (isStatusAllowed(response.status, validResponseCodes)) {
+      return response
+    }
+    throw httpError(response)
   }
 
   List<String> resolvePool(String credentialsId) {
@@ -156,8 +193,8 @@ class RateLimitedGithub implements Serializable {
       return false
     }
 
-    String resource = headerValue(response, 'x-ratelimit-resource')
-    return !resource || resource.equalsIgnoreCase('core')
+    String rateLimitResourceName = headerValue(response, 'x-ratelimit-resource')
+    return !rateLimitResourceName || rateLimitResourceName.equalsIgnoreCase('core')
   }
 
   private String headerValue(def response, String name) {
@@ -168,8 +205,7 @@ class RateLimitedGithub implements Serializable {
           def value = entry.value
           if (value instanceof Collection) {
             return value ? value.first()?.toString()?.trim() : null
-          }
-          if (value != null) {
+          } else if (value != null) {
             return value.toString().trim()
           }
         }
@@ -202,12 +238,13 @@ class RateLimitedGithub implements Serializable {
   }
 
   private RuntimeException httpError(def response) {
+    boolean exhausted = isCoreRateLimitExhausted(response)
     String resource = headerValue(response, 'x-ratelimit-resource')
     String remaining = headerValue(response, 'x-ratelimit-remaining')
     return new RuntimeException(
       "GitHub HTTP request failed with status ${response.status}" +
-        (resource ? " for resource '${resource}'" : '') +
-        (remaining != null ? " with remaining=${remaining}" : '')
+        (exhausted && resource ? " for resource '${resource}'" : '') +
+        (exhausted && remaining != null ? " with remaining=${remaining}" : '')
     )
   }
 }

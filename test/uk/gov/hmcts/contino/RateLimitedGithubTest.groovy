@@ -18,18 +18,18 @@ class RateLimitedGithubTest extends Specification {
     rateLimitedGithub.getDistributedCredentialId('hmcts-jenkins-cnp') == 'hmcts-jenkins-cnp'
   }
 
-  def "distributes primary and secondary credentials deterministically"() {
+  def "distributes credentials across all pool entries deterministically"() {
     given:
     def first = rateLimitedGithub.getDistributedCredentialId('hmcts-jenkins-a-to-c')
     steps.env >> [GIT_URL: 'https://github.com/hmcts/ccd-case-management-web.git']
     def second = rateLimitedGithub.getDistributedCredentialId('hmcts-jenkins-a-to-c')
 
     expect:
-    first in ['hmcts-jenkins-a-to-c', 'hmcts-jenkins-a-to-c-2']
-    second in ['hmcts-jenkins-a-to-c', 'hmcts-jenkins-a-to-c-2']
+    first in ['hmcts-jenkins-a-to-c', 'hmcts-jenkins-a-to-c-2', 'hmcts-jenkins-a-to-c-3']
+    second in ['hmcts-jenkins-a-to-c', 'hmcts-jenkins-a-to-c-2', 'hmcts-jenkins-a-to-c-3']
   }
 
-  def "GET retries tertiary after primary and secondary are core-rate-limited"() {
+  def "GET retries cyclically until a credential succeeds"() {
     given:
     def candidates = []
     steps.httpRequest(_) >> { Map request ->
@@ -51,8 +51,9 @@ class RateLimitedGithubTest extends Specification {
 
     then:
     response.status == 200
-    candidates.size() == 2
-    candidates.unique().size() == 2
+    candidates.size() >= 1
+    candidates.size() <= 3
+    candidates.last() == 'hmcts-jenkins-a-to-c-3'
   }
 
   def "POST does not retry after core rate limiting"() {
