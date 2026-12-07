@@ -124,7 +124,7 @@ class RateLimitedGithub implements Serializable {
         request.authentication = retryCredentialId
 
         def attemptNumber = attempt + 1
-        this.steps?.echo("Trying Github App credential: '${credentialsId}' (${attemptNumber} credential tried, out of ${pool.size()})")
+        this.steps?.echo("Trying Github App credential: '${retryCredentialId}' (${attemptNumber} credential tried, out of ${pool.size()})")
 
         response = this.steps.httpRequest(request)
         def isLimitExhausted = isCoreRateLimitExhausted(response)
