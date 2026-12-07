@@ -3,12 +3,12 @@ package uk.gov.hmcts.contino
 import spock.lang.Specification
 
 class BuildRecoveryTest extends Specification {
-  Map identity = [product: 'apple', component: 'recipe-backend', branch_name: 'master',
+  Map currentBuild = [product: 'apple', component: 'recipe-backend', branch_name: 'master',
     job_name: 'apple/recipe-backend/master', git_url: 'https://github.com/hmcts/recipe-backend',
     git_commit: 'abc123', shared_library_name: 'Infrastructure', shared_library_version: 'master']
 
   Map record(Map details) {
-    return identity + [build_number: '35'] + details
+    return currentBuild + [build_number: '35'] + details
   }
 
   List<Map> records() {
@@ -30,8 +30,8 @@ class BuildRecoveryTest extends Specification {
       def events = [checkout] + records()
 
     expect:
-      BuildRecovery.rejectionReason(events, identity, '35') == null
-      BuildRecovery.reusableSteps(events, identity, '35').isEmpty()
+      BuildRecovery.rejectionReason(events, currentBuild, '35') == null
+      BuildRecovery.reusableSteps(events, currentBuild, '35').isEmpty()
   }
 
   def 'a reusable step must have been recorded with the same commit'() {
@@ -40,7 +40,7 @@ class BuildRecoveryTest extends Specification {
       events.findAll { it.current_step_name == 'securitychecks' }.each { it.git_commit = null }
 
     expect:
-      BuildRecovery.reusableSteps(events, identity, '35').isEmpty()
+      BuildRecovery.reusableSteps(events, currentBuild, '35').isEmpty()
   }
 
   def 'rejection reason identifies the failed requirement'() {
@@ -53,7 +53,7 @@ class BuildRecoveryTest extends Specification {
       }
 
     expect:
-      BuildRecovery.rejectionReason(events, identity, '35').contains(expected)
+      BuildRecovery.rejectionReason(events, currentBuild, '35').contains(expected)
 
     where:
       scenario         | expected
@@ -70,7 +70,7 @@ class BuildRecoveryTest extends Specification {
       }
 
     expect:
-      (BuildRecovery.rejectionReason(events, identity, '35') == null) == reusable
+      (BuildRecovery.rejectionReason(events, currentBuild, '35') == null) == reusable
 
     where:
       resultCount                         | reusable
@@ -85,16 +85,19 @@ class BuildRecoveryTest extends Specification {
     ]
   }
 
-  def 'completed static checks are reusable only when the image exists'() {
+  def 'completed or skipped static checks are reusable only when the image exists'() {
     given:
       List<String> messages = []
       def steps = new Expando(echo: { String message -> messages << message }, specific: { String build -> build },
         copyArtifacts: { Map options -> }, junit: { Map options -> })
-      def publisher = Mock(MetricsPublisher) { recoveryContext() >> identity }
+      def publisher = Mock(MetricsPublisher) { recoveryContext() >> currentBuild }
       def recovery = Spy(BuildRecovery, constructorArgs: [steps, [previousBuild: [number: 35, result: 'FAILURE']], publisher, true])
-      def events = records() + staticChecks('SUCCESS')
+      def groupRecords = previouslySkipped ?
+        [record([event_type: 'step', current_step_name: 'static checks', step_result: 'SKIPPED', reused_from_build: '34'])] :
+        staticChecks('SUCCESS')
+      def events = (previouslySkipped ? records().findAll { it.event_type == 'pipeline' } : records()) + groupRecords
       events.find { it.event_type == 'pipeline' }.last_successful_stage = 'static checks'
-      recovery.readMetrics(identity, '35') >> events
+      recovery.readMetrics(currentBuild, '35') >> events
 
     when:
       recovery.prepare(imageExists)
@@ -103,12 +106,36 @@ class BuildRecoveryTest extends Specification {
       recovery.shouldSkip('static checks') == imageExists
 
     where:
-      imageExists << [true, false]
+      [previouslySkipped, imageExists] << [[false, true], [false, false], [true, true], [true, false]]
+  }
+
+  def 'ambiguous or invalid skipped static checks are not reusable'() {
+    given:
+      def skipped = record([event_type: 'step', current_step_name: 'static checks', step_result: 'SKIPPED', reused_from_build: source])
+      skipped.git_commit = commit
+      def events = records() + [skipped]
+      if (duplicate) {
+        events << skipped
+      }
+
+    expect:
+      !BuildRecovery.reusableSteps(events, currentBuild, '35').contains('static checks')
+
+    where:
+      source  | commit   | duplicate
+      null    | 'abc123' | false
+      'bad'   | 'abc123' | false
+      '0'     | 'abc123' | false
+      '35'    | 'abc123' | false
+      '36'    | 'abc123' | false
+      '34'    | 'other'  | false
+      '34'    | null     | false
+      '34'    | 'abc123' | true
   }
 
   def 'failed static checks are not reusable'() {
     expect:
-      !BuildRecovery.reusableSteps(records() + staticChecks('FAILURE'), identity, '35').contains('static checks')
+      !BuildRecovery.reusableSteps(records() + staticChecks('FAILURE'), currentBuild, '35').contains('static checks')
   }
 
   List<Map> completed(String step) {
@@ -129,7 +156,7 @@ class BuildRecoveryTest extends Specification {
       }
 
     expect:
-      !BuildRecovery.reusableSteps(events, identity, '35').contains('static checks')
+      !BuildRecovery.reusableSteps(events, currentBuild, '35').contains('static checks')
 
     where:
       groupResult << [null, 'STARTED', 'FAILURE']
@@ -137,17 +164,17 @@ class BuildRecoveryTest extends Specification {
 
   def 'static checks are not inferred when a branch did not succeed'() {
     expect:
-      !BuildRecovery.reusableSteps(records(), identity, '35').contains('static checks')
+      !BuildRecovery.reusableSteps(records(), currentBuild, '35').contains('static checks')
   }
 
   def 'only static checks are skipped when other stages succeeded'() {
     given:
       def steps = new Expando(echo: { String message -> }, specific: { String build -> build },
         copyArtifacts: { Map options -> }, junit: { Map options -> })
-      def publisher = Mock(MetricsPublisher) { recoveryContext() >> identity }
+      def publisher = Mock(MetricsPublisher) { recoveryContext() >> currentBuild }
       def recovery = Spy(BuildRecovery, constructorArgs: [steps, [previousBuild: [number: 35, result: 'FAILURE']], publisher, true])
       def events = records() + staticChecks('SUCCESS') + completed('functionaltest')
-      recovery.readMetrics(identity, '35') >> events
+      recovery.readMetrics(currentBuild, '35') >> events
 
     when:
       recovery.prepare(true)
@@ -175,7 +202,7 @@ class BuildRecoveryTest extends Specification {
       events[0][field] = 'different'
 
     expect:
-      BuildRecovery.reusableSteps(events, identity, '35').isEmpty()
+      BuildRecovery.reusableSteps(events, currentBuild, '35').isEmpty()
 
     where:
       field << ['product', 'component', 'branch_name', 'job_name', 'git_url', 'git_commit', 'shared_library_name', 'shared_library_version', 'build_number']
@@ -188,12 +215,12 @@ class BuildRecoveryTest extends Specification {
       events.find { it.event_type == 'pipeline' }.failure_reason = 'STEP_FAILURE'
 
     expect:
-      !BuildRecovery.reusableSteps(events, identity, '35').contains('static checks')
+      !BuildRecovery.reusableSteps(events, currentBuild, '35').contains('static checks')
   }
 
   def 'missing terminal record or old metrics disable recovery'() {
     expect:
-      BuildRecovery.reusableSteps(events, identity, '35').isEmpty()
+      BuildRecovery.reusableSteps(events, currentBuild, '35').isEmpty()
 
     where:
       events << [[], [[current_step_name: 'test', current_build_current_result: 'FAILURE']]]
@@ -205,17 +232,17 @@ class BuildRecoveryTest extends Specification {
       events.findAll { it.current_step_name in ['test', 'securitychecks'] }.each { it.attempt_id = 'old-attempt' }
 
     expect:
-      BuildRecovery.reusableSteps(events, identity, '35').isEmpty()
+      BuildRecovery.reusableSteps(events, currentBuild, '35').isEmpty()
   }
 
   def 'completed static checks skip as a whole without restoring artifacts'() {
     given:
       def steps = new Expando(echo: { String message -> })
-      def publisher = Mock(MetricsPublisher) { recoveryContext() >> identity }
+      def publisher = Mock(MetricsPublisher) { recoveryContext() >> currentBuild }
       def recovery = Spy(BuildRecovery, constructorArgs: [steps, [previousBuild: [number: 35, result: 'FAILURE']], publisher, true])
       def events = records() + staticChecks('SUCCESS')
       events.find { it.event_type == 'pipeline' }.last_successful_stage = 'static checks'
-      recovery.readMetrics(identity, '35') >> events
+      recovery.readMetrics(currentBuild, '35') >> events
 
     when:
       recovery.prepare(true)
@@ -230,9 +257,9 @@ class BuildRecoveryTest extends Specification {
   def 'unavailable Cosmos falls back to normal execution'() {
     given:
       def steps = new Expando(echo: { String message -> })
-      def publisher = Mock(MetricsPublisher) { recoveryContext() >> identity }
+      def publisher = Mock(MetricsPublisher) { recoveryContext() >> currentBuild }
       def recovery = Spy(BuildRecovery, constructorArgs: [steps, [previousBuild: [number: 35, result: 'FAILURE']], publisher, true])
-      recovery.readMetrics(identity, '35') >> { throw new IllegalStateException('unavailable') }
+      recovery.readMetrics(currentBuild, '35') >> { throw new IllegalStateException('unavailable') }
 
     when:
       recovery.prepare(true)
@@ -265,7 +292,7 @@ class BuildRecoveryTest extends Specification {
 
   def 'missing identity disables querying and skipping'() {
     given:
-      def sourceIdentity = new LinkedHashMap(identity)
+      def sourceIdentity = new LinkedHashMap(currentBuild)
       sourceIdentity.git_commit = null
       def publisher = Mock(MetricsPublisher) { recoveryContext() >> sourceIdentity }
       def steps = new Expando(echo: { String message -> })
@@ -281,9 +308,9 @@ class BuildRecoveryTest extends Specification {
 
   def 'manual interruption is propagated rather than converted to fallback'() {
     given:
-      def publisher = Mock(MetricsPublisher) { recoveryContext() >> identity }
+      def publisher = Mock(MetricsPublisher) { recoveryContext() >> currentBuild }
       def recovery = Spy(BuildRecovery, constructorArgs: [new Expando(echo: { String message -> }), [previousBuild: [number: 35, result: 'FAILURE']], publisher, true])
-      recovery.readMetrics(identity, '35') >> { throw new InterruptedException('aborted') }
+      recovery.readMetrics(currentBuild, '35') >> { throw new InterruptedException('aborted') }
 
     when:
       recovery.prepare(true)
@@ -300,7 +327,7 @@ class BuildRecoveryTest extends Specification {
       events.find { it.event_type == 'pipeline' }.putAll([pipeline_result: pipelineResult, failure_reason: reason])
 
     expect:
-      BuildRecovery.reusableSteps(events, identity, '35').isEmpty()
+      BuildRecovery.reusableSteps(events, currentBuild, '35').isEmpty()
 
     where:
       pipelineResult | reason
@@ -320,9 +347,9 @@ class BuildRecoveryTest extends Specification {
         copyArtifacts: { Map options -> copies << options },
         junit: { Map options -> }
       )
-      def publisher = Mock(MetricsPublisher) { recoveryContext() >> identity }
+      def publisher = Mock(MetricsPublisher) { recoveryContext() >> currentBuild }
       def recovery = Spy(BuildRecovery, constructorArgs: [steps, [previousBuild: [number: 35, result: 'FAILURE']], publisher, true])
-      recovery.readMetrics(identity, '35') >> { queries++; records() }
+      recovery.readMetrics(currentBuild, '35') >> { queries++; records() }
 
     when:
       recovery.checkPreviousBuild()
@@ -349,11 +376,11 @@ class BuildRecoveryTest extends Specification {
     given:
       List<String> messages = []
       def steps = new Expando(echo: { String message -> messages << message })
-      def publisher = Mock(MetricsPublisher) { recoveryContext() >> identity }
+      def publisher = Mock(MetricsPublisher) { recoveryContext() >> currentBuild }
       def recovery = Spy(BuildRecovery, constructorArgs: [steps, [previousBuild: [number: 35, result: 'FAILURE']], publisher, true])
       def events = records()
       events << record([event_type: 'step', current_step_name: 'sonarscan', step_result: 'FAILURE', failure_reason: 'STEP_FAILURE'])
-      recovery.readMetrics(identity, '35') >> events
+      recovery.readMetrics(currentBuild, '35') >> events
 
     when:
       recovery.checkPreviousBuild()

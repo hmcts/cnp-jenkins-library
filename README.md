@@ -1348,9 +1348,9 @@ steps, or why no query was made.
 
 Recovery skips the whole static-checks group, including unit tests, Sonar,
 security checks and the Docker build, rather than individual steps. The
-previous build must have an explicit successful group record; older builds with
-only individual check records cannot be reused. If a Dockerfile exists, the
-image for this commit must still exist in ACR; otherwise the group runs normally.
+previous build must have an explicit successful group record or a valid record
+showing that it reused the group from an earlier build. If a Dockerfile exists,
+the image for this commit must still exist in ACR; otherwise the group runs normally.
 Artifacts and test reports are not restored. Checkout, setup, compilation, image
 promotion and deployment are not skipped by recovery. When the parallel test
 track is enabled, recovery does not skip its separate tracks.
@@ -1364,9 +1364,9 @@ on the controller and is never serialized into pipeline state.
 Set the environment variable `DISABLE_BUILD_RECOVERY=true` to force a full build.
 The app pipeline does not retry within the same build. Recovery applies only to
 a newly triggered build; older retry-attempt metrics are not reused.
-Reused steps emit
-`SKIPPED` metrics pointing to the source build; they are not treated as fresh
-successes in a subsequent recovery.
+Reused steps emit `SKIPPED` metrics pointing to the previous build. These
+records can be reused by subsequent builds with the same identity; recovery
+trusts the previous skip without rechecking the original source build.
 
 ## Library Controls
 
