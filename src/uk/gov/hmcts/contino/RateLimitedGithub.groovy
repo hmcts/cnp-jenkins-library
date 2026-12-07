@@ -47,6 +47,7 @@ class RateLimitedGithub implements Serializable {
 
   protected int chooseDistributedCredentialIndex(String credentialsId, int poolSize) {
     String key = this.steps?.env?.GIT_URL ? this.steps.env.GIT_URL.toString() : (this.steps?.env?.JOB_NAME ?: credentialsId).toString()
+    this.steps?.echo("GitHub credential distribution key: '${key}'")
 
     return new BigInteger(
       /* Take identifiers like pipeline names, repo namnes or even the credential name and turn it into a pseudo-random sha-256 key
