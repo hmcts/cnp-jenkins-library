@@ -406,18 +406,8 @@ def call(params) {
 
       if (!testTrackSplit) {
         stageWithAgent("Static checks / Container build", product) {
-<<<<<<< HEAD
-          boolean staticChecksCompleted = buildRecovery?.shouldSkip('static checks') ?: false
-          if (staticChecksCompleted) {
-            buildRecovery.recordSkip('static checks')
-          }
-          when(noSkipImgBuild && !staticChecksCompleted) {
-            pcr.recordStep('static checks') {
-              parallel branches
-=======
           when(noSkipImgBuild) {
             parallel branches
->>>>>>> 14135f0c (feat: let a pipeline run its tests alongside the build and deploy (#1615))
 
             // files related to dependency checking that are not needed for the rest of the pipeline
             // they can't be safely deleted in the parallel branches as docker build context will collect files
