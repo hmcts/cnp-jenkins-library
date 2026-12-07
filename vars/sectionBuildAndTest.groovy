@@ -15,10 +15,7 @@ def call(params) {
   PipelineCallbacksRunner pcr = params.pipelineCallbacksRunner
   AppPipelineConfig config = params.appPipelineConfig
   def builder = params.builder
-<<<<<<< HEAD
   def buildRecovery = params.buildRecovery
-=======
->>>>>>> 14135f0c (feat: let a pipeline run its tests alongside the build and deploy (#1615))
   def afterBuild = params.afterBuild
 
   def subscription = params.subscription
@@ -60,7 +57,6 @@ def call(params) {
   branches.failFast = projectBranch.isPR()
   warnAboutJitpackRemoval(product: product, component: component)
 
-<<<<<<< HEAD
   parallel(
     'ACR Migration Check': {
       stage('ACR Migration Check') {
@@ -75,8 +71,6 @@ def call(params) {
   )
   buildRecovery?.prepare(imageExists || !dockerFileExists)
 
-=======
->>>>>>> 14135f0c (feat: let a pipeline run its tests alongside the build and deploy (#1615))
   // CPS ignores default values on closure parameters, so callers always pass scopeSubscriptionEnv.
   def unitTestsAndSonar = { boolean scopeSubscriptionEnv ->
     pcr.callAround('test') {
@@ -262,13 +256,10 @@ def call(params) {
       promoteDockerImage()
     }
     afterBuild(deploymentEnabled, parallelTracks)
-<<<<<<< HEAD
-=======
   }
 
   stage('ACR Migration Check') {
     warnAboutOldAcrReferences(env.GIT_URL ?: 'unknown')
->>>>>>> 14135f0c (feat: let a pipeline run its tests alongside the build and deploy (#1615))
   }
 
   onPathToLive {
@@ -430,7 +421,6 @@ def call(params) {
 
       if (!testTrackSplit) {
         stageWithAgent("Static checks / Container build", product) {
-<<<<<<< HEAD
           boolean staticChecksCompleted = buildRecovery?.shouldSkip('static checks') ?: false
           if (staticChecksCompleted) {
             buildRecovery.recordSkip('static checks')
@@ -438,11 +428,6 @@ def call(params) {
           when(noSkipImgBuild && !staticChecksCompleted) {
             pcr.recordStep('static checks') {
               parallel branches
-            }
-=======
-          when(noSkipImgBuild) {
-            parallel branches
->>>>>>> 14135f0c (feat: let a pipeline run its tests alongside the build and deploy (#1615))
 
             // files related to dependency checking that are not needed for the rest of the pipeline
             // they can't be safely deleted in the parallel branches as docker build context will collect files
