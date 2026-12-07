@@ -42,7 +42,10 @@ class AppPipelineConfig extends CommonPipelineConfig implements Serializable {
   boolean buildCache = true
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
   boolean buildRecovery = true
+=======
+>>>>>>> 14135f0c (feat: let a pipeline run its tests alongside the build and deploy (#1615))
 =======
 >>>>>>> 14135f0c (feat: let a pipeline run its tests alongside the build and deploy (#1615))
 =======

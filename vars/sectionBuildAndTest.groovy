@@ -15,7 +15,6 @@ def call(params) {
   PipelineCallbacksRunner pcr = params.pipelineCallbacksRunner
   AppPipelineConfig config = params.appPipelineConfig
   def builder = params.builder
-  def buildRecovery = params.buildRecovery
   def afterBuild = params.afterBuild
 
   def subscription = params.subscription
@@ -56,20 +55,6 @@ def call(params) {
   boolean dockerFileExists = fileExists('Dockerfile')
   branches.failFast = projectBranch.isPR()
   warnAboutJitpackRemoval(product: product, component: component)
-
-  parallel(
-    'ACR Migration Check': {
-      stage('ACR Migration Check') {
-        warnAboutOldAcrReferences(env.GIT_URL ?: 'unknown')
-      }
-    },
-    'Check previous build (Cosmos DB)': {
-      stage('Check previous build (Cosmos DB)') {
-        buildRecovery?.checkPreviousBuild()
-      }
-    }
-  )
-  buildRecovery?.prepare(imageExists || !dockerFileExists)
 
   // CPS ignores default values on closure parameters, so callers always pass scopeSubscriptionEnv.
   def unitTestsAndSonar = { boolean scopeSubscriptionEnv ->
@@ -421,6 +406,7 @@ def call(params) {
 
       if (!testTrackSplit) {
         stageWithAgent("Static checks / Container build", product) {
+<<<<<<< HEAD
           boolean staticChecksCompleted = buildRecovery?.shouldSkip('static checks') ?: false
           if (staticChecksCompleted) {
             buildRecovery.recordSkip('static checks')
@@ -428,6 +414,10 @@ def call(params) {
           when(noSkipImgBuild && !staticChecksCompleted) {
             pcr.recordStep('static checks') {
               parallel branches
+=======
+          when(noSkipImgBuild) {
+            parallel branches
+>>>>>>> 14135f0c (feat: let a pipeline run its tests alongside the build and deploy (#1615))
 
             // files related to dependency checking that are not needed for the rest of the pipeline
             // they can't be safely deleted in the parallel branches as docker build context will collect files
