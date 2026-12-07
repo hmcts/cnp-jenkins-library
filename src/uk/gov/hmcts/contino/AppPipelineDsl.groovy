@@ -151,6 +151,10 @@ class AppPipelineDsl extends CommonPipelineDsl implements Serializable {
   void enableDockerTestBuild() {
     config.dockerTestBuild = true
   }
+  
+  void enableArmDockerBuild() {
+    config.armDockerBuild = true
+  }
 
   void disableBuildCache() {
     config.buildCache = false
