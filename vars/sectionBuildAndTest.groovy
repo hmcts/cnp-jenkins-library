@@ -3,6 +3,7 @@ import uk.gov.hmcts.contino.Builder
 import uk.gov.hmcts.contino.PipelineCallbacksRunner
 import uk.gov.hmcts.contino.AppPipelineConfig
 import uk.gov.hmcts.contino.DockerImage
+import uk.gov.hmcts.contino.ParallelTracks
 import uk.gov.hmcts.contino.ProjectBranch
 import uk.gov.hmcts.contino.azure.Acr
 import uk.gov.hmcts.contino.GithubAPI
@@ -15,6 +16,7 @@ def call(params) {
   AppPipelineConfig config = params.appPipelineConfig
   def builder = params.builder
   def buildRecovery = params.buildRecovery
+  def afterBuild = params.afterBuild
 
   def subscription = params.subscription
   def environment = params.environment
@@ -28,6 +30,10 @@ def call(params) {
   boolean noSkipImgBuild = true
   boolean imageExists = false
   boolean deploymentEnabled = false
+  boolean runsPactConsumerTests = false
+  boolean testTrackSplit = false
+  def branches = [failFast: false]
+  def parallelTracks = null
 
   stageWithAgent('Checkout', product) {
     checkoutScm(pipelineCallbacksRunner: pcr)
@@ -48,6 +54,7 @@ def call(params) {
     builder.setupToolVersion()
   }
   boolean dockerFileExists = fileExists('Dockerfile')
+  branches.failFast = projectBranch.isPR()
   warnAboutJitpackRemoval(product: product, component: component)
 
   parallel(
@@ -62,6 +69,194 @@ def call(params) {
       }
     }
   )
+  buildRecovery?.prepare(imageExists || !dockerFileExists)
+
+  // CPS ignores default values on closure parameters, so callers always pass scopeSubscriptionEnv.
+  def unitTestsAndSonar = { boolean scopeSubscriptionEnv ->
+    pcr.callAround('test') {
+      timeoutWithMsg(time: 40, unit: 'MINUTES', action: 'test') {
+        withAcrClient(subscription, scopeSubscriptionEnv) {
+          acr.login()
+          builder.test()
+        }
+      }
+    }
+
+    pcr.callAround('sonarscan') {
+      pluginActive('sonar') {
+        withSonarQubeEnv("SonarQube") {
+          builder.sonarScan()
+        }
+
+        timeoutWithMsg(time: 30, unit: 'MINUTES', action: 'Sonar Scan') {
+          def qg = waitForQualityGate()
+          if (qg.status != 'OK') {
+            error "Pipeline aborted due to quality gate failure: ${qg.status}"
+          }
+        }
+      }
+    }
+  }
+
+  def createRelease = {
+    if (config.releaseOnMerge) {
+      onMaster {
+        stageWithAgent("Create release", product) {
+          if (fileExists('build.gradle')) {
+            String gradleVersion = gradleAPI.resolveGradleVersion()
+            if (!gradleVersion) {
+              echo('Skipping GitHub release creation: unable to resolve Gradle version')
+              return
+            }
+
+            GithubAPI githubAPI = new GithubAPI(this)
+            String project = githubAPI.currentProject()
+            String latestReleaseVersion = githubAPI.getLatestReleaseVersion(project)
+
+            if (latestReleaseVersion && gradleAPI.compareReleaseVersions(gradleVersion, latestReleaseVersion) <= 0) {
+              echo("Skipping GitHub release creation: ${gradleVersion} is not greater than latest release ${latestReleaseVersion}")
+              return
+            }
+
+            githubAPI.createGitHubRelease(project, gradleVersion, env.GIT_COMMIT)
+          }
+        }
+      }
+    }
+  }
+
+  def promoteDockerImage = {
+    if (noSkipImgBuild && deploymentEnabled) {
+      stageWithAgent("Promote Docker Image", product) {
+        if (dockerFileExists) {
+          def deploymentStage = DockerImage.DeploymentStage.STAGING
+          def isOnPreview = new ProjectBranch(env.BRANCH_NAME).isPreview()
+          if (isOnPreview) {
+            deploymentStage = DockerImage.DeploymentStage.PREVIEW
+          }
+          onPR {
+            deploymentStage = DockerImage.DeploymentStage.PR
+          }
+          withAcrClient(subscription) {
+            acr.retagForStage(deploymentStage, dockerImage)
+            acr.purgeOldTags(deploymentStage, dockerImage)
+          }
+        }
+      }
+    }
+  }
+
+  def pactConsumerVerification = {
+    if (runsPactConsumerTests) {
+      stageWithAgent("Pact Consumer Verification", product) {
+        timeoutWithMsg(time: 20, unit: 'MINUTES', action: 'Pact Consumer Verification') {
+          def version = env.GIT_COMMIT.length() > 7 ? env.GIT_COMMIT.substring(0, 7) : env.GIT_COMMIT
+          def isOnMaster = new ProjectBranch(env.BRANCH_NAME).isMaster()
+
+          env.PACT_BRANCH_NAME = isOnMaster ? env.BRANCH_NAME : env.CHANGE_BRANCH
+          env.PACT_BROKER_URL = env.PACT_BROKER_URL ?: 'https://pact-broker.platform.hmcts.net'
+          env.PACT_BROKER_SCHEME = env.PACT_BROKER_SCHEME ?: 'https'
+          env.PACT_BROKER_PORT = env.PACT_BROKER_PORT ?: '443'
+
+          /*
+        * These instructions have to be kept in order
+        */
+          pcr.callAround('pact-consumer-tests') {
+            builder.runConsumerTests(env.PACT_BROKER_URL, version)
+          }
+        }
+      }
+    }
+  }
+
+  // The test track runs in its own workspace so its Gradle build can't block the deploy track. The name has no "@",
+  // which Docker Compose rejects in the project name it derives from the directory.
+  // Pact consumer tests go first because the deploy track's can-i-deploy check waits for the published pacts.
+  def testTrack = {
+    try {
+      withEnvironmentAgent(environment, product) {
+        withDockerAgent(product) {
+          ws("${env.WORKSPACE}-tests") {
+            try {
+              deleteDir()
+              checkout scm
+              builder.addVersionInfo()
+              def runTests = {
+                try {
+                  pactConsumerVerification()
+                } finally {
+                  parallelTracks.setPactsPublished()
+                }
+                stageWithAgent('Unit tests and Sonar scan', product) {
+                  unitTestsAndSonar(true)
+                }
+                if (branches['Fortify scan']) {
+                  stageWithAgent('Fortify scan', product, branches['Fortify scan'])
+                }
+              }
+              if (fileExists('yarn.lock')) {
+                withBuildCache(config, false) {
+                  runTests()
+                }
+              } else {
+                runTests()
+              }
+            } catch (err) {
+              archiveBuildOutputs()
+              throw err
+            } finally {
+              if (env.KEEP_DIR_FOR_DEBUGGING != "true") {
+                deleteDir()
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      parallelTracks.setPactsPublished()
+    }
+  }
+
+  // Runs beside the docker build, which uploads the main workspace as its context, so it must not delete the
+  // dependency-check files itself. The deploy track does that once both have finished.
+  def securityTrack = {
+    try {
+      withEnvironmentAgent(environment, product) {
+        stageWithAgent('Security Checks', product, branches['Security Checks'])
+        parallelTracks.setSecurityPassed()
+        stageWithAgent('Tech Stack', product, branches['Tech Stack'])
+      }
+    } catch (err) {
+      if (!parallelTracks.isSecurityDone()) {
+        parallelTracks.setSecurityFailed()
+      }
+      throw err
+    }
+  }
+
+  def deployTrack = {
+    withEnvironmentAgent(environment, product) {
+      if (branches['Docker Build']) {
+        stageWithAgent('Docker Build', product, branches['Docker Build'])
+      }
+      if (branches['Docker Test Build']) {
+        stageWithAgent('Docker Test Build', product, branches['Docker Test Build'])
+      }
+
+      timeoutWithMsg(time: 15, unit: 'MINUTES', action: 'Waiting for Security Checks') {
+        waitUntil(initialRecurrencePeriod: 5000, quiet: true) { parallelTracks.isSecurityDone() }
+      }
+      if (parallelTracks.hasSecurityFailed()) {
+        error 'Security Checks failed, not deploying'
+      }
+
+      // files related to dependency checking that are not needed for the rest of the pipeline
+      // they must be gone before the docker build context is uploaded, and only now is the build finished
+      sh "rm -f new_vulnerabilities unneeded_suppressions sorted-yarn-audit-issues sorted-yarn-audit-known-issues active_suppressions unused_suppressions depsProc languageProc || true"
+      promoteDockerImage()
+    }
+    afterBuild(deploymentEnabled, parallelTracks)
+  }
 
   onPathToLive {
     withEnvironmentAgent(environment, product) {
@@ -72,7 +267,7 @@ def call(params) {
             warnAboutAADIdentityPreviewHack product: product, component: component
           }
         }
-        
+
         // always build master and demo as we currently do not deploy an image there
         boolean envSub = autoDeployEnvironment() != null
         when(noSkipImgBuild || projectBranch.isMaster() || envSub || buildRecovery?.shouldSkip('static checks')) {
@@ -86,34 +281,7 @@ def call(params) {
         }
       }
 
-      buildRecovery?.prepare(imageExists || !dockerFileExists)
-
-      def branches = [failFast: true]
-      branches["Unit tests and Sonar scan"] = {
-        pcr.callAround('test') {
-          timeoutWithMsg(time: 40, unit: 'MINUTES', action: 'test') {
-            withAcrClient(subscription){
-              acr.login()
-              builder.test()
-            }
-          }
-        }
-
-        pcr.callAround('sonarscan') {
-          pluginActive('sonar') {
-            withSonarQubeEnv("SonarQube") {
-              builder.sonarScan()
-            }
-
-            timeoutWithMsg(time: 30, unit: 'MINUTES', action: 'Sonar Scan') {
-              def qg = waitForQualityGate()
-              if (qg.status != 'OK') {
-                error "Pipeline aborted due to quality gate failure: ${qg.status}"
-              }
-            }
-          }
-        }
-      }
+      branches["Unit tests and Sonar scan"] = { unitTestsAndSonar(false) }
       branches["Security Checks"] = {
         pcr.callAround('securitychecks') {
           builder.securityCheck()
@@ -210,7 +378,7 @@ def call(params) {
         if (onlyDeployLabels.contains('only_deploy')) {
           echo 'only_deploy label found, skipping build and tests'
           config.onlyDeploy = true
-        }      
+        }
       }
 
       if (config.fortifyScan && branches["Fortify scan"] == null) {
@@ -244,90 +412,53 @@ def call(params) {
       branches.remove("Fortify scan")
     }
 
-      stageWithAgent("Static checks / Container build", product) {
-        boolean staticChecksCompleted = buildRecovery?.shouldSkip('static checks') ?: false
-        if (staticChecksCompleted) {
-          buildRecovery.recordSkip('static checks')
-        }
-        when(noSkipImgBuild && !staticChecksCompleted) {
-          pcr.recordStep('static checks') {
-            parallel branches
+      testTrackSplit = config.parallelTestTrack && noSkipImgBuild && !config.onlyDeploy
+      runsPactConsumerTests = config.pactBrokerEnabled && config.pactConsumerTestsEnabled && !config.onlyDeploy
+
+      if (!testTrackSplit) {
+        stageWithAgent("Static checks / Container build", product) {
+          boolean staticChecksCompleted = buildRecovery?.shouldSkip('static checks') ?: false
+          if (staticChecksCompleted) {
+            buildRecovery.recordSkip('static checks')
           }
-
-          // files related to dependency checking that are not needed for the rest of the pipeline
-          // they can't be safely deleted in the parallel branches as docker build context will collect files
-          // and then upload them, if any are missing it will error:
-          // ERROR: [Errno 2] No such file or directory: './sorted-yarn-audit-issues'
-          sh "rm -f new_vulnerabilities unneeded_suppressions sorted-yarn-audit-issues sorted-yarn-audit-known-issues active_suppressions unused_suppressions depsProc languageProc || true"
-        }
-      }
-
-    if (config.releaseOnMerge) {
-      onMaster {
-        stageWithAgent("Create release", product) {
-          if (fileExists('build.gradle')) {
-            String gradleVersion = gradleAPI.resolveGradleVersion()
-            if (!gradleVersion) {
-              echo('Skipping GitHub release creation: unable to resolve Gradle version')
-              return
+          when(noSkipImgBuild && !staticChecksCompleted) {
+            pcr.recordStep('static checks') {
+              parallel branches
             }
 
-            GithubAPI githubAPI = new GithubAPI(this)
-            String project = githubAPI.currentProject()
-            String latestReleaseVersion = githubAPI.getLatestReleaseVersion(project)
-
-            if (latestReleaseVersion && gradleAPI.compareReleaseVersions(gradleVersion, latestReleaseVersion) <= 0) {
-              echo("Skipping GitHub release creation: ${gradleVersion} is not greater than latest release ${latestReleaseVersion}")
-              return
-            }
-
-            githubAPI.createGitHubRelease(project, gradleVersion, env.GIT_COMMIT)
+            // files related to dependency checking that are not needed for the rest of the pipeline
+            // they can't be safely deleted in the parallel branches as docker build context will collect files
+            // and then upload them, if any are missing it will error:
+            // ERROR: [Errno 2] No such file or directory: './sorted-yarn-audit-issues'
+            sh "rm -f new_vulnerabilities unneeded_suppressions sorted-yarn-audit-issues sorted-yarn-audit-known-issues active_suppressions unused_suppressions depsProc languageProc || true"
           }
         }
+        createRelease()
+        promoteDockerImage()
       }
     }
 
-    if (noSkipImgBuild && deploymentEnabled) {
-      stageWithAgent("Promote Docker Image", product) {
-        if (dockerFileExists) {
-          def deploymentStage = DockerImage.DeploymentStage.STAGING
-          def isOnPreview = new ProjectBranch(env.BRANCH_NAME).isPreview()
-          if (isOnPreview) {
-            deploymentStage = DockerImage.DeploymentStage.PREVIEW
-          }
-          onPR {
-            deploymentStage = DockerImage.DeploymentStage.PR
-          }
-          withAcrClient(subscription) {
-            acr.retagForStage(deploymentStage, dockerImage)
-            acr.purgeOldTags(deploymentStage, dockerImage)
-          }
-        }
+    if (testTrackSplit) {
+      parallelTracks = new ParallelTracks(runsPactConsumerTests)
+
+      // On master and auto-deploy branches the deploy track must finish its non-prod work even if the tests fail:
+      // aborting it mid terraform apply or helm upgrade would leave the environment half deployed.
+      def tracks = [failFast: projectBranch.isPR() || projectBranch.isPreview()]
+      tracks["Unit tests and Sonar scan"] = testTrack
+      tracks["Security Checks"] = securityTrack
+      tracks["Build and deploy"] = deployTrack
+      parallel tracks
+
+      withEnvironmentAgent(environment, product) {
+        createRelease()
       }
+    } else {
+      pactConsumerVerification()
     }
   }
 
-    if (config.pactBrokerEnabled && config.pactConsumerTestsEnabled && !config.onlyDeploy) {
-      stageWithAgent("Pact Consumer Verification", product) {
-        timeoutWithMsg(time: 20, unit: 'MINUTES', action: 'Pact Consumer Verification') {
-          def version = env.GIT_COMMIT.length() > 7 ? env.GIT_COMMIT.substring(0, 7) : env.GIT_COMMIT
-          def isOnMaster = new ProjectBranch(env.BRANCH_NAME).isMaster()
-
-          env.PACT_BRANCH_NAME = isOnMaster ? env.BRANCH_NAME : env.CHANGE_BRANCH
-          env.PACT_BROKER_URL = env.PACT_BROKER_URL ?: 'https://pact-broker.platform.hmcts.net'
-          env.PACT_BROKER_SCHEME = env.PACT_BROKER_SCHEME ?: 'https'
-          env.PACT_BROKER_PORT = env.PACT_BROKER_PORT ?: '443'
-
-          /*
-        * These instructions have to be kept in order
-        */
-          pcr.callAround('pact-consumer-tests') {
-            builder.runConsumerTests(env.PACT_BROKER_URL, version)
-          }
-        }
-      }
-    }
+  if (!testTrackSplit && afterBuild) {
+    afterBuild(deploymentEnabled, null)
   }
   return deploymentEnabled
 }
-
