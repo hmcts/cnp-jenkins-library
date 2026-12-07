@@ -118,14 +118,21 @@ class BuildRecoveryTest extends Specification {
     ]
   }
 
-  def 'static checks are inferred when every branch that ran succeeded'() {
+  def 'successful child checks do not replace a successful group record'() {
     given:
       def events = records().findAll { it.current_step_name != 'dockerbuild' }
-      ['sonarscan', 'techstack', 'dockerbuild'].each { events.addAll(completed(it)) }
-      events << record([event_type: 'step', current_step_name: 'preview:promotion', step_result: 'FAILURE'])
+      ['sonarscan', 'techstack'].each { events.addAll(completed(it)) }
+      if (groupResult == 'STARTED') {
+        events << staticChecks('FAILURE')[0]
+      } else if (groupResult == 'FAILURE') {
+        events.addAll(staticChecks('FAILURE'))
+      }
 
     expect:
-      BuildRecovery.reusableSteps(events, identity, '35').contains('static checks')
+      !BuildRecovery.reusableSteps(events, identity, '35').contains('static checks')
+
+    where:
+      groupResult << [null, 'STARTED', 'FAILURE']
   }
 
   def 'static checks are not inferred when a branch did not succeed'() {

@@ -1339,24 +1339,21 @@ name/version, plus an explicit failed-pipeline record. Failure cause does not
 limit recovery: clearly successful eligible steps can be reused after any
 failure. Missing or ambiguous records and Cosmos query errors run the normal
 pipeline. Existing metrics without explicit outcomes are not reused.
-The first build using this library version records the data and artifacts needed
-by later builds.
+The first build using this library version records metrics needed by later builds.
 
 The visible `Check previous build (Cosmos DB)` stage runs in parallel with
 `ACR Migration Check`, after checkout and before compilation. It reports the
-previous build checked, Cosmos record count, recorded step outcomes and eligible
-steps, or why no query was made. Unit-test artifacts are restored after
-compilation in the test workspace; the Cosmos query is not repeated.
+previous build checked, Cosmos record count, failed step outcomes and eligible
+steps, or why no query was made.
 
-Successful unit tests, security checks and image promotions can be skipped. A
-promotion is skipped only if both its promotion step and its whole stage
-(including agent switching) succeeded. The Docker build is skipped only if a
-promotion succeeded and the image for this commit still exists in ACR. Gradle unit-test
-reuse also requires archived class, resource, test and JaCoCo outputs, restored
-using the Jenkins Copy Artifact plugin. Restored JUnit reports are published in
-the new build. Missing artifacts, test reports or plugin support rerun
-unit tests. Non-Gradle unit tests always run. Sonar, checkout, setup, compilation
-and deployment stages always execute normally.
+Recovery skips the whole static-checks group, including unit tests, Sonar,
+security checks and the Docker build, rather than individual steps. The
+previous build must have an explicit successful group record; older builds with
+only individual check records cannot be reused. If a Dockerfile exists, the
+image for this commit must still exist in ACR; otherwise the group runs normally.
+Artifacts and test reports are not restored. Checkout, setup, compilation, image
+promotion and deployment are not skipped by recovery. When the parallel test
+track is enabled, recovery does not skip its separate tracks.
 
 The Cosmos reader reuses the Azure Cosmos DB plugin's cached client and the
 existing `cosmos-connection` credential, respecting `PIPELINE_METRICS_DATABASE`.

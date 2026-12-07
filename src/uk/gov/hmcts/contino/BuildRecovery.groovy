@@ -5,7 +5,6 @@ import jenkins.model.Jenkins
 
 class BuildRecovery implements Serializable {
   static final int MAX_COSMOSDB_RECORDS = 50
-  static final List<String> STATIC_CHECK_STEPS = ['test', 'sonarscan', 'securitychecks', 'techstack', 'dockerbuild', 'dockertestbuild', 'fortify-scan']
   private final def steps
   private final def currentBuild
   private final def publisher
@@ -102,11 +101,6 @@ class BuildRecovery implements Serializable {
         events.every { it.git_commit == identity.git_commit && it.git_url == identity.git_url }
     }
     if (succeeded('static checks')) {
-      eligible.add('static checks')
-    }
-    // Builds recorded before the group record existed only have per-branch records.
-    def startedChecks = STATIC_CHECK_STEPS.findAll { step -> outcomes.any { it.current_step_name == step } }
-    if (startedChecks.containsAll(['test', 'securitychecks']) && startedChecks.every { succeeded(it) }) {
       eligible.add('static checks')
     }
     return eligible
