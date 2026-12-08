@@ -117,7 +117,7 @@ def call(Map<String, ?> params) {
           sh "tfenv use 0.11.7"
         }
 
-        sh "terraform --version"
+        enforceTerraformVersion(env.GIT_URL)
         
         onPR {
           checkTerraformFormat()
