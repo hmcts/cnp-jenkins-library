@@ -1,0 +1,2 @@
+@Library("Infrastructure") _
+withInfraPipeline('product', 'component', pipelineBody)

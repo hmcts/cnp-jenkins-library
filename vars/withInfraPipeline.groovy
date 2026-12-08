@@ -89,6 +89,7 @@ def call(String product, String component = null, Closure body) {
       }
 
       onPR {
+        def plannedEnvironments = [environment.nonProdName]
         sectionInfraBuild(
           subscription: subscription.nonProdName,
           environment: environment.nonProdName,
@@ -127,6 +128,7 @@ def call(String product, String component = null, Closure body) {
 
         // deploy to environment, and run terraform plan against prod if the label/topic LABEL_NO_TF_PLAN_ON_PROD not found
         if (!optOutTfPlanOnProdFound) {
+          plannedEnvironments.add(environment."${base_env_name}Name")
           println "Apply Terraform Plan against ${base_env_name}"
           sectionInfraBuild(
             subscription: subscription."${base_env_name}Name",
@@ -139,6 +141,23 @@ def call(String product, String component = null, Closure body) {
           )
         } else {
           println "Skipping Terraform Plan against ${base_env_name} ... "
+        }
+
+        pipelineConfig.additionalPlanEnvironments.each { name ->
+          String configName = name == 'aat' ? 'nonProdName' : "${name}Name"
+          String additionalEnvironment = environment."${configName}"
+          if (!plannedEnvironments.contains(additionalEnvironment)) {
+            sectionInfraBuild(
+              subscription: subscription."${configName}",
+              environment: additionalEnvironment,
+              product: product,
+              planOnly: true,
+              component: component,
+              expires: pipelineConfig.expiryDate,
+              pipelineCallbacksRunner: callbacksRunner,
+            )
+            plannedEnvironments.add(additionalEnvironment)
+          }
         }
       }
     } catch (err) {
