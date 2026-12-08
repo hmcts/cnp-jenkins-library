@@ -93,18 +93,45 @@ provider "registry.terraform.io/hashicorp/random" {
   }
 
   @Test
-  void 'continues for providers without a policy or selected version'() {
+  void 'fails for every unlisted provider even without a selected version'() {
     lockFile += '''
 provider "registry.terraform.io/example/provider" {
   version = "99.0.0"
   hashes = []
 }
+
+provider "registry.example.com/example/unversioned" {
+  hashes = []
+}
 '''
+
+    assertThatThrownBy { script.call() }
+      .isInstanceOf(IllegalStateException)
+      .hasMessageContaining('registry.terraform.io/example/provider is not listed')
+      .hasMessageContaining('registry.example.com/example/unversioned is not listed')
+  }
+
+  @Test
+  void 'fails when the provider policy has no entries'() {
+    DeprecationConfig.deprecationConfigInternal.terraform = [:]
+
+    assertThatThrownBy { script.call() }
+      .isInstanceOf(IllegalStateException)
+      .hasMessageContaining('registry.terraform.io/hashicorp/azuread is not listed')
+  }
+
+  @Test
+  void 'continues if a listed provider has no selected version or version bounds'() {
+    lockFile = lockFile.replace('  version = "3.10.0"\n', '')
+    DeprecationConfig.deprecationConfigInternal.terraform[
+      'registry.terraform.io/hashicorp/azurerm'
+    ] = null
     DeprecationConfig.deprecationConfigInternal.terraform[
       'registry.terraform.io/hashicorp/not-used'
     ] = [version: '1.0.0', maximum_version: '1.0.0', date_deadline: '2099-01-01']
 
-    assertThatCode { script.call() }.doesNotThrowAnyException()
+    assertThatCode { script.call('https://github.com/hmcts/example') }.doesNotThrowAnyException()
+    assertThat(WarningCollector.pipelineWarnings).isEmpty()
   }
 
   @Test
