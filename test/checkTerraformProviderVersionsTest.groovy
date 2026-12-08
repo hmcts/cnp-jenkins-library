@@ -3,24 +3,25 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import uk.gov.hmcts.pipeline.DeprecationConfig
+import uk.gov.hmcts.pipeline.SlackBlockMessage
+import uk.gov.hmcts.pipeline.deprecation.WarningCollector
 
+import static org.assertj.core.api.Assertions.assertThat
 import static org.assertj.core.api.Assertions.assertThatCode
 import static org.assertj.core.api.Assertions.assertThatThrownBy
 
-class enforceTerraformProviderVersionsTest extends BasePipelineTest {
+class checkTerraformProviderVersionsTest extends BasePipelineTest {
 
   def script
   boolean lockFileExists = true
   String lockFile = '''
 provider "registry.terraform.io/hashicorp/azuread" {
-  version     = "3.10.0"
-  constraints = "3.10.0"
+  version = "3.10.0"
   hashes = []
 }
 
 provider "registry.terraform.io/hashicorp/azurerm" {
-  version     = "5.16.0"
-  constraints = "~> 5.0"
+  version = "5.16.0"
   hashes = []
 }
 
@@ -34,11 +35,18 @@ provider "registry.terraform.io/hashicorp/random" {
   @Before
   void setUp() {
     super.setUp()
+    WarningCollector.pipelineWarnings.clear()
+    WarningCollector.slackMessage = new SlackBlockMessage()
     DeprecationConfig.deprecationConfigInternal = [
-      terraform_provider_maximum_versions: [
-        'registry.terraform.io/hashicorp/azuread': [version: '3.10.0'],
-        'registry.terraform.io/hashicorp/azurerm': [version: '5.16.0'],
-        'registry.terraform.io/hashicorp/random': [version: '3.9.1']
+      terraform: [
+        terraform: [version: '1.3.4', maximum_version: '1.17.3'],
+        'registry.terraform.io/hashicorp/azuread': [
+          version: '3.9.0', maximum_version: '3.10.0', date_deadline: '2099-01-01'
+        ],
+        'registry.terraform.io/hashicorp/azurerm': [
+          version: '4.0.0', maximum_version: '5.16.0', date_deadline: '2099-01-01'
+        ],
+        'registry.terraform.io/hashicorp/random': [maximum_version: '3.9.1']
       ]
     ]
     helper.registerAllowedMethod('fileExists', [String.class], { lockFileExists })
@@ -46,55 +54,61 @@ provider "registry.terraform.io/hashicorp/random" {
     helper.registerAllowedMethod('error', [String.class], { String message ->
       throw new IllegalStateException(message)
     })
-    script = loadScript('vars/enforceTerraformProviderVersions.groovy')
+    script = loadScript('vars/checkTerraformProviderVersions.groovy')
   }
 
   @After
   void tearDown() {
     DeprecationConfig.deprecationConfigInternal = null
+    WarningCollector.pipelineWarnings.clear()
   }
 
   @Test
-  void 'allows provider versions at or below their configured maximums'() {
-    lockFile = lockFile.replace('version     = "3.10.0"', 'version     = "3.9.0"')
-
+  void 'allows provider versions within their configured bounds'() {
     assertThatCode { script.call('https://github.com/hmcts/example') }.doesNotThrowAnyException()
+    assertThat(WarningCollector.pipelineWarnings).isEmpty()
+  }
+
+  @Test
+  void 'adds the existing deprecation warning below a provider minimum'() {
+    lockFile = lockFile.replace('version = "3.10.0"', 'version = "3.8.0"')
+
+    script.call()
+
+    assertThat(WarningCollector.pipelineWarnings).hasSize(1)
+    assertThat(WarningCollector.pipelineWarnings.first().warningMessage)
+      .isEqualTo('`registry.terraform.io/hashicorp/azuread` - minimum required: *3.9.0*.')
   }
 
   @Test
   void 'fails with every provider version above its configured maximum'() {
     lockFile = lockFile
-      .replace('version     = "3.10.0"', 'version     = "3.11.0"')
-      .replace('version     = "5.16.0"', 'version     = "5.17.0"')
+      .replace('version = "3.10.0"', 'version = "3.11.0"')
+      .replace('version = "5.16.0"', 'version = "5.17.0"')
 
-    assertThatThrownBy { script.call('https://github.com/hmcts/example') }
+    assertThatThrownBy { script.call() }
       .isInstanceOf(IllegalStateException)
       .hasMessageContaining('registry.terraform.io/hashicorp/azuread 3.11.0 exceeds the maximum allowed version 3.10.0')
       .hasMessageContaining('registry.terraform.io/hashicorp/azurerm 5.17.0 exceeds the maximum allowed version 5.16.0')
   }
 
   @Test
-  void 'ignores providers without a configured maximum'() {
+  void 'continues for providers without a policy or selected version'() {
     lockFile += '''
 provider "registry.terraform.io/example/provider" {
   version = "99.0.0"
   hashes = []
 }
 '''
+    DeprecationConfig.deprecationConfigInternal.terraform[
+      'registry.terraform.io/hashicorp/not-used'
+    ] = [version: '1.0.0', maximum_version: '1.0.0', date_deadline: '2099-01-01']
 
     assertThatCode { script.call() }.doesNotThrowAnyException()
   }
 
   @Test
   void 'continues when terraform init does not produce a lock file'() {
-    lockFileExists = false
-
-    assertThatCode { script.call() }.doesNotThrowAnyException()
-  }
-
-  @Test
-  void 'does not require a lock file when no maximum versions are configured'() {
-    DeprecationConfig.deprecationConfigInternal = [:]
     lockFileExists = false
 
     assertThatCode { script.call() }.doesNotThrowAnyException()

@@ -1,5 +1,8 @@
 import hudson.util.VersionNumber
 import uk.gov.hmcts.pipeline.DeprecationConfig
+import uk.gov.hmcts.pipeline.deprecation.WarningCollector
+
+import java.time.LocalDate
 
 def call(String repoUrl = null) {
   String output = sh(script: 'terraform --version', returnStdout: true).trim()
@@ -8,9 +11,9 @@ def call(String repoUrl = null) {
   def config = repoUrl ?
     new DeprecationConfig(this).getDeprecationConfig(repoUrl) :
     new DeprecationConfig(this).getDeprecationConfig()
-  String maximumVersion = config.terraform?.terraform?.maximum_version
+  Map policy = config.terraform?.terraform ?: [:]
 
-  if (!maximumVersion) {
+  if (!policy.version && !policy.maximum_version) {
     return
   }
 
@@ -21,7 +24,17 @@ def call(String repoUrl = null) {
   }
 
   String installedVersion = versionMatch.group(1)
-  if (new VersionNumber(installedVersion).compareTo(new VersionNumber(maximumVersion)) > 0) {
-    error "Terraform ${installedVersion} exceeds the maximum allowed version ${maximumVersion}"
+  VersionNumber installed = new VersionNumber(installedVersion)
+
+  if (policy.version && installed.compareTo(new VersionNumber(policy.version)) < 0) {
+    WarningCollector.addPipelineWarning(
+      'updated_tf_versions',
+      "`terraform` - minimum required: *${policy.version}*.",
+      policy.date_deadline ? LocalDate.parse(policy.date_deadline) : null
+    )
+  }
+
+  if (policy.maximum_version && installed.compareTo(new VersionNumber(policy.maximum_version)) > 0) {
+    error "Terraform ${installedVersion} exceeds the maximum allowed version ${policy.maximum_version}"
   }
 }

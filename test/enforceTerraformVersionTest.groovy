@@ -3,7 +3,10 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import uk.gov.hmcts.pipeline.DeprecationConfig
+import uk.gov.hmcts.pipeline.SlackBlockMessage
+import uk.gov.hmcts.pipeline.deprecation.WarningCollector
 
+import static org.assertj.core.api.Assertions.assertThat
 import static org.assertj.core.api.Assertions.assertThatCode
 import static org.assertj.core.api.Assertions.assertThatThrownBy
 
@@ -16,8 +19,10 @@ class enforceTerraformVersionTest extends BasePipelineTest {
   @Before
   void setUp() {
     super.setUp()
+    WarningCollector.pipelineWarnings.clear()
+    WarningCollector.slackMessage = new SlackBlockMessage()
     DeprecationConfig.deprecationConfigInternal = [
-      terraform: [terraform: [maximum_version: '1.17.3']]
+      terraform: [terraform: [version: '1.3.4', maximum_version: '1.17.3', date_deadline: '2099-01-01']]
     ]
     helper.registerAllowedMethod('sh', [Map.class], { versionOutput })
     helper.registerAllowedMethod('error', [String.class], { String message ->
@@ -29,6 +34,7 @@ class enforceTerraformVersionTest extends BasePipelineTest {
   @After
   void tearDown() {
     DeprecationConfig.deprecationConfigInternal = null
+    WarningCollector.pipelineWarnings.clear()
   }
 
   @Test
@@ -46,6 +52,17 @@ class enforceTerraformVersionTest extends BasePipelineTest {
     assertThatThrownBy { script.call('https://github.com/hmcts/example') }
       .isInstanceOf(IllegalStateException)
       .hasMessage('Terraform 1.18.0 exceeds the maximum allowed version 1.17.3')
+  }
+
+  @Test
+  void 'adds the existing deprecation warning below the Terraform minimum'() {
+    versionOutput = 'Terraform v1.2.0'
+
+    script.call()
+
+    assertThat(WarningCollector.pipelineWarnings).hasSize(1)
+    assertThat(WarningCollector.pipelineWarnings.first().warningMessage)
+      .isEqualTo('`terraform` - minimum required: *1.3.4*.')
   }
 
   @Test
