@@ -124,6 +124,7 @@ def call(Map<String, ?> params) {
         }
 
         terraformInit()
+        enforceTerraformProviderVersions(env.GIT_URL)
 
         warnAboutOldTfAzureProvider(config.environment, config.product, builtFrom)
         warnAboutDeprecatedPostgres()
@@ -168,6 +169,7 @@ def call(Map<String, ?> params) {
         if (!config.tfPlanOnly) {
           stageWithEnvironmentAgent("Apply ${config.productName} in ${environmentDeploymentTarget}", config.product, config.environment) {
           terraformInit()
+          enforceTerraformProviderVersions(env.GIT_URL)
           unstash terraformPlanStashName
           sh "terraform apply -auto-approve tfplan"
           def parseResult = null
