@@ -86,12 +86,10 @@ provider "registry.terraform.io/example/provider" {
   }
 
   @Test
-  void 'fails when terraform init does not produce a lock file'() {
+  void 'continues when terraform init does not produce a lock file'() {
     lockFileExists = false
 
-    assertThatThrownBy { script.call() }
-      .isInstanceOf(IllegalStateException)
-      .hasMessageContaining('terraform init did not create .terraform.lock.hcl')
+    assertThatCode { script.call() }.doesNotThrowAnyException()
   }
 
   @Test

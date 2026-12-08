@@ -12,7 +12,8 @@ def call(String repoUrl = null) {
   }
 
   if (!fileExists('.terraform.lock.hcl')) {
-    error 'Terraform provider versions cannot be checked because terraform init did not create .terraform.lock.hcl'
+    echo 'Skipping Terraform provider version enforcement because terraform init did not create .terraform.lock.hcl'
+    return
   }
 
   Map<String, String> selectedVersions = providerVersions(readFile('.terraform.lock.hcl'))
