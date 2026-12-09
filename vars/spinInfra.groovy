@@ -117,15 +117,15 @@ def call(Map<String, ?> params) {
           sh "tfenv use 0.11.7"
         }
 
-        sh "terraform --version"
+        enforceTerraformVersion(env.GIT_URL)
         
         onPR {
           checkTerraformFormat()
         }
 
         terraformInit()
+        checkTerraformProviderVersions(env.GIT_URL)
 
-        warnAboutOldTfAzureProvider(config.environment, config.product, builtFrom)
         warnAboutDeprecatedPostgres()
         warnAboutModuleBranches(builtFrom)
         
@@ -168,6 +168,7 @@ def call(Map<String, ?> params) {
         if (!config.tfPlanOnly) {
           stageWithEnvironmentAgent("Apply ${config.productName} in ${environmentDeploymentTarget}", config.product, config.environment) {
           terraformInit()
+          checkTerraformProviderVersions(env.GIT_URL)
           unstash terraformPlanStashName
           sh "terraform apply -auto-approve tfplan"
           def parseResult = null
