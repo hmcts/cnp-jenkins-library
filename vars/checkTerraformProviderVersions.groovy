@@ -5,23 +5,25 @@ import uk.gov.hmcts.pipeline.deprecation.WarningCollector
 import java.time.LocalDate
 
 def call(String repoUrl = null) {
-  Map policies = terraformConfig(repoUrl).findAll { String dependency, details ->
-    dependency.startsWith('registry.terraform.io/')
-  }
-
-  if (!policies || !fileExists('.terraform.lock.hcl')) {
+  if (!fileExists('.terraform.lock.hcl')) {
     return
   }
 
+  Map policies = terraformConfig(repoUrl)
   Map<String, String> selectedVersions = providerVersions(readFile('.terraform.lock.hcl'))
-  List<String> maximumVersionViolations = []
+  List<String> violations = []
 
-  policies.each { String provider, Map policy ->
-    String selectedVersion = selectedVersions[provider]
+  selectedVersions.each { String provider, String selectedVersion ->
+    if (!policies.containsKey(provider)) {
+      violations << "${provider} is not listed in the Terraform provider policy"
+      return
+    }
+
     if (!selectedVersion) {
       return
     }
 
+    Map policy = policies[provider] ?: [:]
     if (isBelow(selectedVersion, policy.version)) {
       WarningCollector.addPipelineWarning(
         'updated_tf_versions',
@@ -31,13 +33,13 @@ def call(String repoUrl = null) {
     }
 
     if (isAbove(selectedVersion, policy.maximum_version)) {
-      maximumVersionViolations <<
+      violations <<
         "${provider} ${selectedVersion} exceeds the maximum allowed version ${policy.maximum_version}"
     }
   }
 
-  if (maximumVersionViolations) {
-    error "Blocked Terraform provider versions:\n- ${maximumVersionViolations.join('\n- ')}"
+  if (violations) {
+    error "Blocked Terraform providers:\n- ${violations.join('\n- ')}"
   }
 }
 
@@ -68,6 +70,7 @@ private Map<String, String> providerVersions(String lockFile) {
     def providerMatch = line =~ /^\s*provider\s+"([^"]+)"\s*\{\s*$/
     if (providerMatch.matches()) {
       currentProvider = providerMatch[0][1]
+      versions[currentProvider] = null
       return
     }
 
