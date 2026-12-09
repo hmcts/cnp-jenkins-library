@@ -536,6 +536,7 @@ These parameters include:
 | component | https://hmcts.github.io/glossary/#component |
 | expires | https://github.com/hmcts/terraform-module-common-tags#expiresafter |
 | alwaysTerraformPlanOnPR | Always run a terraform plan, even if no terraform code changes detected |
+| additionalPlanEnvironments | Extra environments to plan against on PR builds, e.g. `additionalPlanEnvironments('ithc', 'demo')` |
 
 Example `Jenkinsfile` to use the opinionated infrastructure pipeline:
 ```groovy
@@ -575,6 +576,15 @@ def expiresAfter = "3000-01-01"
 By default, terraform plan will only run if changes are made to the terraform code.
 
 This value forces a terraform plan on every run. This will add up to a minute to pipeline runtime but it will help detect terraform changes that might result from non-terraform code related changes such as library version changes or changes made manually to Azure resources in the portal.
+
+Use `additionalPlanEnvironments('ithc')` inside `withInfraPipeline` to request extra
+plan-only stages on PR builds. Multiple environments can be passed as separate
+arguments: `additionalPlanEnvironments('ithc', 'demo')`. Supported names are
+`aat`, `prod`, `demo`, `preview`, `perftest` and `ithc`; existing environment and
+subscription overrides are honoured. Duplicate plans are skipped. Explicitly
+requested plans run even when `not-plan-on-prod` disables the automatic target
+plan. Terraform change detection still applies. Other branches keep their
+existing deployment behaviour.
 
 #### Extending the opinionated infratructure pipeline
 
