@@ -12,7 +12,7 @@ class InfraPipelineDsl extends CommonPipelineDsl implements Serializable {
   }
 
   void additionalPlanEnvironments(String... environments) {
-    def supported = ['aat', 'prod', 'demo', 'preview', 'perftest', 'ithc']
+    def supported = ['aat', 'prod', 'demo', 'preview', 'perftest', 'ithc', 'stg', 'test', 'dev']
     if (environments == null || environments.any { !supported.contains(it) }) {
       throw new IllegalArgumentException("additionalPlanEnvironments accepts only: ${supported.join(', ')}")
     }
