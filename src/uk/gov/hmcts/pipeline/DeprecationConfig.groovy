@@ -31,7 +31,7 @@ class DeprecationConfig {
         def configWithExceptions = deprecationConfigInternal.clone()
         configWithExceptions.each { key, dependencies ->
             dependencies.each { dependency, details ->
-                def exceptions = details.exceptions ?: []
+                def exceptions = details?.exceptions ?: []
                 exceptions.each { exception ->
                     // Normalize exception repo to lowercase and remove trailing ".git" before comparison
                     def normalizedExceptionRepo = exception.repo.trim().toLowerCase().replaceAll(/\.git$/, "")
