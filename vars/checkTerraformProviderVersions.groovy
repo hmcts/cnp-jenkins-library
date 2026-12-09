@@ -9,32 +9,35 @@ def call(String repoUrl = null) {
     return
   }
 
-  Map policies = terraformConfig(repoUrl)
+  Map config = terraformConfig(repoUrl)
+  Map minimumVersions = config.terraform ?: [:]
+  Map maximumVersions = config.terraform_provider_maximum_versions ?: [:]
   Map<String, String> selectedVersions = providerVersions(readFile('.terraform.lock.hcl'))
   List<String> violations = []
 
   selectedVersions.each { String provider, String selectedVersion ->
-    if (!policies.containsKey(provider)) {
-      violations << "${provider} is not listed in the Terraform provider policy"
-      return
-    }
-
     if (!selectedVersion) {
       return
     }
 
-    Map policy = policies[provider] ?: [:]
-    if (isBelow(selectedVersion, policy.version)) {
+    String maximumVersion = maximumVersions[provider]?.version
+    if (!maximumVersion) {
+      violations << "${provider} is not listed in the Terraform provider maximum-version policy"
+      return
+    }
+
+    Map minimumPolicy = minimumVersions[provider] ?: [:]
+    if (isBelow(selectedVersion, minimumPolicy.version)) {
       WarningCollector.addPipelineWarning(
         'updated_tf_versions',
-        "`${provider}` - minimum required: *${policy.version}*.",
-        policy.date_deadline ? LocalDate.parse(policy.date_deadline) : null
+        "`${provider}` - minimum required: *${minimumPolicy.version}*.",
+        minimumPolicy.date_deadline ? LocalDate.parse(minimumPolicy.date_deadline) : null
       )
     }
 
-    if (isAbove(selectedVersion, policy.maximum_version)) {
+    if (isAbove(selectedVersion, maximumVersion)) {
       violations <<
-        "${provider} ${selectedVersion} exceeds the maximum allowed version ${policy.maximum_version}"
+        "${provider} ${selectedVersion} exceeds the maximum allowed version ${maximumVersion}"
     }
   }
 
@@ -44,10 +47,9 @@ def call(String repoUrl = null) {
 }
 
 private Map terraformConfig(String repoUrl) {
-  def config = repoUrl ?
+  return repoUrl ?
     new DeprecationConfig(this).getDeprecationConfig(repoUrl) :
     new DeprecationConfig(this).getDeprecationConfig()
-  return config.terraform ?: [:]
 }
 
 private boolean isBelow(String currentVersion, String minimumVersion) {

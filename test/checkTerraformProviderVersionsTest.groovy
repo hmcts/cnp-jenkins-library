@@ -41,12 +41,16 @@ provider "registry.terraform.io/hashicorp/random" {
       terraform: [
         terraform: [version: '1.3.4', maximum_version: '1.17.3'],
         'registry.terraform.io/hashicorp/azuread': [
-          version: '3.9.0', maximum_version: '3.10.0', date_deadline: '2099-01-01'
+          version: '3.9.0', date_deadline: '2099-01-01'
         ],
         'registry.terraform.io/hashicorp/azurerm': [
-          version: '4.0.0', maximum_version: '5.16.0', date_deadline: '2099-01-01'
-        ],
-        'registry.terraform.io/hashicorp/random': [maximum_version: '3.9.1']
+          version: '4.0.0', date_deadline: '2099-01-01'
+        ]
+      ],
+      terraform_provider_maximum_versions: [
+        'registry.terraform.io/hashicorp/azuread': [version: '3.10.0'],
+        'registry.terraform.io/hashicorp/azurerm': [version: '5.16.0'],
+        'registry.terraform.io/hashicorp/random': [version: '3.9.1']
       ]
     ]
     helper.registerAllowedMethod('fileExists', [String.class], { lockFileExists })
@@ -93,7 +97,7 @@ provider "registry.terraform.io/hashicorp/random" {
   }
 
   @Test
-  void 'fails for every unlisted provider even without a selected version'() {
+  void 'fails for a versioned provider missing from the maximum-version policy'() {
     lockFile += '''
 provider "registry.terraform.io/example/provider" {
   version = "99.0.0"
@@ -108,12 +112,23 @@ provider "registry.example.com/example/unversioned" {
     assertThatThrownBy { script.call() }
       .isInstanceOf(IllegalStateException)
       .hasMessageContaining('registry.terraform.io/example/provider is not listed')
-      .hasMessageContaining('registry.example.com/example/unversioned is not listed')
+      .hasMessageNotContaining('registry.example.com/example/unversioned is not listed')
   }
 
   @Test
-  void 'fails when the provider policy has no entries'() {
-    DeprecationConfig.deprecationConfigInternal.terraform = [:]
+  void 'fails when the maximum-version policy has no entries'() {
+    DeprecationConfig.deprecationConfigInternal.terraform_provider_maximum_versions = [:]
+
+    assertThatThrownBy { script.call() }
+      .isInstanceOf(IllegalStateException)
+      .hasMessageContaining('registry.terraform.io/hashicorp/azuread is not listed')
+  }
+
+  @Test
+  void 'fails when a provider maximum-version entry has no version'() {
+    DeprecationConfig.deprecationConfigInternal.terraform_provider_maximum_versions[
+      'registry.terraform.io/hashicorp/azuread'
+    ] = [:]
 
     assertThatThrownBy { script.call() }
       .isInstanceOf(IllegalStateException)
@@ -128,7 +143,7 @@ provider "registry.example.com/example/unversioned" {
     ] = null
     DeprecationConfig.deprecationConfigInternal.terraform[
       'registry.terraform.io/hashicorp/not-used'
-    ] = [version: '1.0.0', maximum_version: '1.0.0', date_deadline: '2099-01-01']
+    ] = [version: '1.0.0', date_deadline: '2099-01-01']
 
     assertThatCode { script.call('https://github.com/hmcts/example') }.doesNotThrowAnyException()
     assertThat(WarningCollector.pipelineWarnings).isEmpty()
