@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.17.0] - 2026-12-09
+
+## :rocket: Features
+
+- feat: Add naggers for maximum versions of terraform providers @adusumillipraveen (#1618)
+
 ## [2.16.0] - 2026-11-26
 
 ## :rocket: Features
