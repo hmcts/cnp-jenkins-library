@@ -112,6 +112,22 @@ class AppPipelineConfigTest extends Specification {
       assertThat(pipelineConfig.crossBrowserTestTimeout).isEqualTo(120)
   }
 
+  def "functional test timeout accepts two hours"() {
+    when:
+      dsl.functionalTestTimeout(120)
+    then:
+      pipelineConfig.functionalTestTimeout == 120
+  }
+
+  def "functional test timeout rejects more than two hours"() {
+    when:
+      dsl.functionalTestTimeout(121)
+    then:
+      def error = thrown(IllegalArgumentException)
+      error.message.contains('120 minutes')
+      pipelineConfig.functionalTestTimeout == 40
+  }
+
   def "ensure enable full functional test"() {
     when:
       dsl.enableFullFunctionalTest()

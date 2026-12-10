@@ -49,6 +49,7 @@ class AppPipelineConfig extends CommonPipelineConfig implements Serializable {
   int perfTestTimeout = 15
   int apiGatewayTestTimeout
   int mutationTestTimeout
+  int functionalTestTimeout = 40
   int fullFunctionalTestTimeout = 30
   int securityScanTimeout = 120
 

@@ -665,6 +665,18 @@ Authentication for the per-issue vulnerability fetch uses FoD OAuth `client_cred
 `withFortifyOAuthSecrets(...)` binds the Jenkins `usernamePassword` credential `fortify-on-demand-oauth` (override via `FORTIFY_OAUTH_CREDENTIALS_ID`) and exports it as `FORTIFY_OAUTH_CLIENT_ID`/`FORTIFY_OAUTH_CLIENT_SECRET`.
 
 
+The standard AKS functional-test timeout defaults to 40 minutes, with a maximum of
+120 minutes (2 hours). Values above this maximum are rejected. Override it in
+your `Jenkinsfile` using `functionalTestTimeout`:
+
+```groovy
+withPipeline('java', product, component) {
+  functionalTestTimeout(65) // minutes
+}
+```
+
+Full functional tests use the separate `enableFullFunctionalTest(timeout)` setting.
+
 All available test stages are detailed in the table below:
 
 TestName | How to enable | Example
