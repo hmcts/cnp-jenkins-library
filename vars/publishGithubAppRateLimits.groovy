@@ -14,9 +14,6 @@ def call(Map params = [:]) {
     'hmcts-jenkins-j-to-z',
     'hmcts-jenkins-j-to-z-2',
     'hmcts-jenkins-j-to-z-3',
-    'hmcts-jenkins-sds',
-    'hmcts-jenkins-sds-2',
-    'hmcts-jenkins-sds-3',
     'hmcts-jenkins-allowed-branches',
     'hmcts-jenkins-tag-verification',
     'hmcts-jenkins-ssh-tf-fallback'
