@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.19.0] - 2026-12-11
+
+## :rocket: Features
+
+- feat: Added support for functional test timeout override @Ben-Edwards-cgi (#1622)
+
+## [2.18.0] - 2026-12-09
+
+## :rocket: Features
+
+- feat: Added the ability to see terraform plans on other envs @Ben-Edwards-cgi (#1620)
+
+## [2.17.1] - 2026-12-09
+
+## :bug: Bug Fixes
+
+- fix: Version mismatch @adusumillipraveen (#1621)
+
+## [2.17.0] - 2026-12-09
+
+## :rocket: Features
+
+- feat: Add naggers for maximum versions of terraform providers @adusumillipraveen (#1618)
+
 ## [2.16.0] - 2026-11-26
 
 ## :rocket: Features

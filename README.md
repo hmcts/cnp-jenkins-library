@@ -537,6 +537,7 @@ These parameters include:
 | component | https://hmcts.github.io/glossary/#component |
 | expires | https://github.com/hmcts/terraform-module-common-tags#expiresafter |
 | alwaysTerraformPlanOnPR | Always run a terraform plan, even if no terraform code changes detected |
+| additionalPlanEnvironments | Extra environments to plan against on PR builds, e.g. `additionalPlanEnvironments('ithc', 'demo')` |
 
 Example `Jenkinsfile` to use the opinionated infrastructure pipeline:
 ```groovy
@@ -576,6 +577,15 @@ def expiresAfter = "3000-01-01"
 By default, terraform plan will only run if changes are made to the terraform code.
 
 This value forces a terraform plan on every run. This will add up to a minute to pipeline runtime but it will help detect terraform changes that might result from non-terraform code related changes such as library version changes or changes made manually to Azure resources in the portal.
+
+Use `additionalPlanEnvironments('ithc')` inside `withInfraPipeline` to request extra
+plan-only stages on PR builds. Multiple environments can be passed as separate
+arguments: `additionalPlanEnvironments('ithc', 'demo')`. Supported names are
+`aat`, `prod`, `demo`, `preview`, `perftest` and `ithc`; existing environment and
+subscription overrides are honoured. Duplicate plans are skipped. Explicitly
+requested plans run even when `not-plan-on-prod` disables the automatic target
+plan. Terraform change detection still applies. Other branches keep their
+existing deployment behaviour.
 
 #### Extending the opinionated infratructure pipeline
 
@@ -655,6 +665,18 @@ Authentication for the per-issue vulnerability fetch uses FoD OAuth `client_cred
 
 `withFortifyOAuthSecrets(...)` binds the Jenkins `usernamePassword` credential `fortify-on-demand-oauth` (override via `FORTIFY_OAUTH_CREDENTIALS_ID`) and exports it as `FORTIFY_OAUTH_CLIENT_ID`/`FORTIFY_OAUTH_CLIENT_SECRET`.
 
+
+The standard AKS functional-test timeout defaults to 40 minutes, with a maximum of
+120 minutes (2 hours). Values above this maximum are rejected. Override it in
+your `Jenkinsfile` using `functionalTestTimeout`:
+
+```groovy
+withPipeline('java', product, component) {
+  functionalTestTimeout(65) // minutes
+}
+```
+
+Full functional tests use the separate `enableFullFunctionalTest(timeout)` setting.
 
 All available test stages are detailed in the table below:
 

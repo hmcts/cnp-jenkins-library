@@ -175,15 +175,15 @@ def call(params) {
                     }
                   }
                 }
-              } else {
-                stageWithEnvironmentAgentAndSecrets("Functional Test - ${environment}", config, product, environment) {
-                  testEnv(aksUrl) {
-                    def passed = true
-                    try {
-                      pcr.callAround("functionalTest:${environment}") {
-                        timeoutWithMsg(time: 40, unit: 'MINUTES', action: 'Functional Test - AKS') {
-                          builder.functionalTest()
-                        }
+              }
+            } else {
+              stageWithEnvironmentAgentAndSecrets("Functional Test - ${environment}", config, product, environment) {
+                testEnv(aksUrl) {
+                  def passed = true
+                  try {
+                    pcr.callAround("functionalTest:${environment}") {
+                      timeoutWithMsg(time: config.functionalTestTimeout, unit: 'MINUTES', action: 'Functional Test - AKS') {
+                        builder.functionalTest()
                       }
                     } catch (err) {
                       passed = false

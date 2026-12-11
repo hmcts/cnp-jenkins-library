@@ -70,6 +70,13 @@ class AppPipelineDsl extends CommonPipelineDsl implements Serializable {
     config.securityScan = true
   }
 
+  void functionalTestTimeout(int timeout) {
+    if (timeout > 120) {
+      throw new IllegalArgumentException("functionalTestTimeout must not exceed 120 minutes (2 hours)")
+    }
+    config.functionalTestTimeout = timeout
+  }
+
   void enableFullFunctionalTest(int timeout = 30) {
     config.fullFunctionalTestTimeout = timeout
     config.fullFunctionalTest = true
