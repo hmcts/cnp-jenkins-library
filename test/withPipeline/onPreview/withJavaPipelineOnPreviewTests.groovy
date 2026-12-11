@@ -68,6 +68,27 @@ class withJavaPipelineOnPreviewTests extends BaseCnpPipelineTest {
     assertThat(smokeIndex).isLessThan(functionalIndex)
   }
 
+  @Test
+  void functionalTestTimeoutDefaultsToFortyMinutes() {
+    enablePipelineExecution()
+    runScript("testResources/$pipelineWithSecrets")
+    assertThat(functionalTimeouts()).containsExactly(40)
+  }
+
+  @Test
+  void functionalTestTimeoutCanBeConfigured() {
+    enablePipelineExecution()
+    runScript('testResources/exampleJavaPipelineWithFunctionalTestTimeout.jenkins')
+    assertThat(functionalTimeouts()).containsExactly(65)
+  }
+
+  private List<Integer> functionalTimeouts() {
+    helper.callStack.findAll { call ->
+      call.methodName == 'timeoutWithMsg' && call.args[0] instanceof Map &&
+        call.args[0].action == 'Functional Test - AKS' && call.args[0].unit == 'MINUTES'
+    }.collect { it.args[0].time as Integer }
+  }
+
   private StubFor javaBuilderStub() {
     def stubBuilder = new StubFor(GradleBuilder)
     stubBuilder.demand.with {
