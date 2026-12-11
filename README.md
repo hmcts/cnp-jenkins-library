@@ -1360,6 +1360,49 @@ Temporary branches can include an optional `date_deadline` in the allow-list. Pi
 
 When testing a change to the library itself, add your branch to this file (see [Contributing](#contributing)) and remove it again once the change has merged.
 
+## GitHub App credential distribution
+
+Where a credential belongs to a three-app pool, Jenkins selects a credential deterministically from the repository `GIT_URL`. This avoids pooling state and keeps repeated builds for the same repository stable while distributing repositories approximately evenly across the pool.
+
+The pool configuration is in `RateLimitedGithub`. Unpooled credentials are returned unchanged.
+
+To preview which credential would be selected for one or more repositories, run:
+
+```bash
+make github-app-selection \
+  REPOSITORIES='aac-manage-case-assignment,adoption-ccd-data-migration-tool,adoption-cos-api' \
+  CREDENTIAL_ID=hmcts-jenkins-sds
+```
+
+Repository names are converted to `https://github.com/HMCTS/<repository>.git` so you can go to any of the Scan Job logs in any of the folders e.g. `HMCTS-A-to-C` and copy the long list of repository names at the top of the log file.
+An exact repository URL or Git URL can also be supplied in the comma-separated list.
+The output contains the distribution key and selected credential ID.
+
+## Converting Github App private keys to PKCS8 format for Jenkins Github App plugin
+
+GitHub downloads GitHub App private keys in PKCS#1 PEM format, while the Jenkins GitHub App credential requires PKCS#8 PEM.
+Converting the key avoids the Jenkins `Couldn't parse private key for GitHub app, make sure it's PKCS#8 format` error.
+
+You can convert manually but you can also avail of the convenience Make target in this repository:
+
+```bash
+make convert-github-app-key KEY_FILE=/path/to/github-app-key.pem
+```
+
+The target validates the source key and writes the converted file beside it:
+
+```text
+/path/to/github-app-key.pkcs8.pem
+```
+
+Once you have stored credential in the appropriate key vault and configured Jenkins to use it, make sure to go into it, click "Update Credential" then without changing anything click "Test Connection", it should output:
+
+```
+Success, Remaining rate limit: 14997
+```
+
+This confirms Jenkins is able to use new Github App successfully.
+
 ## Contributing
 
  1. Use the Github pull requests to make change

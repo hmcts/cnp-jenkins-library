@@ -2,9 +2,7 @@ package uk.gov.hmcts.contino
 
 class RateLimitedGithub implements Serializable {
 
-  // List of various Github Apps to distribute requests across, these must exist as credentials within Jenkins!
-  // Tag credentials to be used after this is done: https://hmcts.atlassian.net/browse/DTSPO-36370
-  // SSH credentials to be used after this is done: https://hmcts.atlassian.net/browse/DTSPO-36530
+  // List of various Github Apps to distribute requests across, all of these must exist as valid GitHub App credentials within Jenkins!
   private static final Map<String, List<String>> POOLS = [
     'sds': [
       'hmcts-jenkins-sds',
@@ -50,8 +48,8 @@ class RateLimitedGithub implements Serializable {
     this.steps?.echo("GitHub credential distribution key: '${key}'")
 
     return new BigInteger(
-      /* Take identifiers like pipeline names, repo namnes or even the credential name and turn it into a pseudo-random sha-256 key
-         Because it is pseudo-randomly distributed it should spread be spread evenly, so e.g. for 3 values it should give one of them about 1/3 of the time
+      /* Take identifiers like pipeline names, repo names or if neither is available the credential name and turn it into a pseudo-random sha-256 key
+         Because it is pseudo-randomly distributed it should be spread evenly, so e.g. for 3 values it should give one of them about 1/3 of the time
          This way we can distribute across each github app roughly 1/3 of the time and avoid having to implement complicated pool management
          So we effectively triple the rate limit from 15,000 to 45,000 per hour
          This coupled with dedicated SDS app and some checks specific apps should hopefully resolve rate limiting issues for a long time */
