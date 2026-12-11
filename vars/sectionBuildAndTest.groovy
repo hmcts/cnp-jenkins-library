@@ -15,6 +15,7 @@ def call(params) {
   PipelineCallbacksRunner pcr = params.pipelineCallbacksRunner
   AppPipelineConfig config = params.appPipelineConfig
   def builder = params.builder
+  def buildRecovery = params.buildRecovery
   def afterBuild = params.afterBuild
 
   def subscription = params.subscription
@@ -27,6 +28,7 @@ def call(params) {
   def imageRegistry
   def gradleAPI = new GradleAPI(this)
   boolean noSkipImgBuild = true
+  boolean imageExists = false
   boolean deploymentEnabled = false
   boolean runsPactConsumerTests = false
   boolean testTrackSplit = false
@@ -44,6 +46,7 @@ def call(params) {
       acr = new Acr(this, subscription, imageRegistry, env.REGISTRY_RESOURCE_GROUP, env.REGISTRY_SUBSCRIPTION)
       dockerImage = new DockerImage(product, component, acr, projectBranch.imageTag(), env.GIT_COMMIT, env.LAST_COMMIT_TIMESTAMP)
       boolean hasTag = acr.hasTag(dockerImage)
+      imageExists = hasTag
       boolean envOverrideForSkip = env.NO_SKIP_IMG_BUILD?.trim()?.toLowerCase() == 'true'
       noSkipImgBuild = envOverrideForSkip || !hasTag
       echo("Checking if we should skip image build, tag: ${projectBranch.imageTag()}, git commit: ${env.GIT_COMMIT}, timestamp: ${env.LAST_COMMIT_TIMESTAMP}, hasTag: ${hasTag}, hasOverride: ${envOverrideForSkip}, result: ${!noSkipImgBuild}")
@@ -51,6 +54,7 @@ def call(params) {
     builder.setupToolVersion()
   }
   boolean dockerFileExists = fileExists('Dockerfile')
+  branches.failFast = projectBranch.isPR()
   warnAboutJitpackRemoval(product: product, component: component)
 
   // CPS ignores default values on closure parameters, so callers always pass scopeSubscriptionEnv.
@@ -240,9 +244,19 @@ def call(params) {
     afterBuild(deploymentEnabled, parallelTracks)
   }
 
-  stage('ACR Migration Check') {
-    warnAboutOldAcrReferences(env.GIT_URL ?: 'unknown')
-  }
+  parallel(
+    'ACR Migration Check': {
+      stage('ACR Migration Check') {
+        warnAboutOldAcrReferences(env.GIT_URL ?: 'unknown')
+      }
+    },
+    'Check previous build (Cosmos DB)': {
+      stage('Check previous build (Cosmos DB)') {
+        buildRecovery?.checkPreviousBuild()
+      }
+    }
+  )
+  buildRecovery?.prepare(imageExists || !dockerFileExists)
 
   onPathToLive {
     withEnvironmentAgent(environment, product) {
@@ -256,7 +270,7 @@ def call(params) {
 
         // always build master and demo as we currently do not deploy an image there
         boolean envSub = autoDeployEnvironment() != null
-        when(noSkipImgBuild || projectBranch.isMaster() || envSub) {
+        when(noSkipImgBuild || projectBranch.isMaster() || envSub || buildRecovery?.shouldSkip('static checks')) {
           pcr.callAround('build') {
             withBuildCache(config) {
               timeoutWithMsg(time: 15, unit: 'MINUTES', action: 'build') {
@@ -403,8 +417,14 @@ def call(params) {
 
       if (!testTrackSplit) {
         stageWithAgent("Static checks / Container build", product) {
-          when(noSkipImgBuild) {
-            parallel branches
+          boolean staticChecksCompleted = buildRecovery?.shouldSkip('static checks') ?: false
+          if (staticChecksCompleted) {
+            buildRecovery.recordSkip('static checks')
+          }
+          when(noSkipImgBuild && !staticChecksCompleted) {
+            pcr.recordStep('static checks') {
+              parallel branches
+            }
 
             // files related to dependency checking that are not needed for the rest of the pipeline
             // they can't be safely deleted in the parallel branches as docker build context will collect files

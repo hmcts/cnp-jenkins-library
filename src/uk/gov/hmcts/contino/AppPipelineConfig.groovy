@@ -40,6 +40,7 @@ class AppPipelineConfig extends CommonPipelineConfig implements Serializable {
   String highLevelDataSetupKeyVaultName
   boolean dockerTestBuild = false
   boolean buildCache = true
+  boolean buildRecovery = true
   boolean parallelTestTrack = false
   boolean onlyDeploy = false
   boolean skipHighLevelDataSetupProd = false
