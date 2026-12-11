@@ -45,6 +45,18 @@ compileTestGroovy {
   groovyOptions.forkOptions.jvmArgs = [ '-Dgroovy.grape.enable=false' ]
 }
 
+/* Local helper task that can be used to preview which github app credential will be assigned to a given repository
+   Uses the same RateLimitedGithub code as the library does when deciding which credential to assign */
+tasks.register('githubAppSelection', JavaExec) {
+  dependsOn classes
+  mainClass = 'groovy.ui.GroovyMain'
+  classpath = sourceSets.main.runtimeClasspath
+  args "$rootDir/local-tools/github-app-selection.groovy"
+  systemProperty 'repositoryList', findProperty('repositoryList') ?: ''
+  systemProperty 'credentialId', findProperty('credentialId') ?: ''
+}
+
+
 dependencies {
   implementation group: 'com.cloudbees', name: 'groovy-cps', version: '3773.v505e0052522c'
   testImplementation group: 'org.apache.commons', name: 'commons-lang3', version: '3.12.0'
