@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.19.0] - 2026-12-11
+
+## :rocket: Features
+
+- feat: Added support for functional test timeout override @Ben-Edwards-cgi (#1622)
+
 ## [2.18.0] - 2026-12-09
 
 ## :rocket: Features
