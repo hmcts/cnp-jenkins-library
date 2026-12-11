@@ -184,6 +184,24 @@ class Acr extends Az {
     }
   }
 
+  /**
+   * Build an image with optional ARM64 support.
+   *
+   * @param dockerImage the Docker image to build
+   * @param additionalArgs additional arguments to pass to acr build
+   * @param armDockerBuild whether to enable ARM64 builds
+   * @return stdout of the build step
+   */
+  def build(dockerImage, additionalArgs, boolean armDockerBuild) {
+    if (armDockerBuild) {
+      throw new UnsupportedOperationException(
+        'ARM64 builds without an ACR template are not implemented yet'
+      )
+    }
+
+    build(dockerImage, additionalArgs)
+  }
+
   // ==================== Private Helper Methods ====================
 
   /**
@@ -517,7 +535,11 @@ class Acr extends Az {
     }
   }
 
-  def runWithTemplate(String acbTemplateFilePath, DockerImage dockerImage) {
+  def runWithTemplate(
+    String acbTemplateFilePath,
+    DockerImage dockerImage,
+    boolean armDockerBuild = false
+  ) {
     def defaultAcrScriptFilePath = "acb.yaml"
     
     // Generate acb.yaml from template by replacing placeholders
@@ -539,6 +561,12 @@ class Acr extends Az {
     
     def taskName = "${repoName}-${taskIdentifier}-build"
     def setArgs = "--set CI_IMAGE_TAG=${dockerImage.getBaseShortName()} --set REGISTRY_NAME=${registryName}"
+
+    selectTemplateArchitectures(
+      defaultAcrScriptFilePath,
+      dockerImage,
+      armDockerBuild
+    )
     
     handleAcrExecution(defaultAcrScriptFilePath, taskName, setArgs)
 
@@ -550,6 +578,12 @@ class Acr extends Az {
           script: "sed -e \"s@{{CI_IMAGE_TAG}}@${dockerImage.getBaseShortName()}@g\" -e \"s@{{REGISTRY_NAME}}@${registryName}@g\" ${acbTemplateFilePath} > ${defaultAcrScriptFilePath}",
           returnStdout: true
         )?.trim()
+
+        selectTemplateArchitectures(
+          defaultAcrScriptFilePath,
+          dockerImage,
+          armDockerBuild
+        )
 
         def secondarySetArgs = "--set CI_IMAGE_TAG=${dockerImage.getBaseShortName()} --set REGISTRY_NAME=${registryName}"
         handleAcrExecution(defaultAcrScriptFilePath, taskName, secondarySetArgs)
@@ -644,5 +678,133 @@ class Acr extends Az {
       localSteps.echo "Purging old tags from secondary ACR: ${secondaryRegistryName}"
       this.az "acr run --registry ${secondaryRegistryName} --subscription ${secondaryRegistrySubscription} --cmd \"acr purge --filter ${filterPattern} --ago ${stage.purgeAgo} --keep ${stage.purgeKeep} --untagged --concurrency 5\" /dev/null"
     }
+  }
+
+  private void selectTemplateArchitectures(
+    String acbFilePath,
+    DockerImage dockerImage,
+    boolean armDockerBuild
+  ) {
+    if (armDockerBuild) {
+      return
+    }
+
+    def task = localSteps.readYaml(file: acbFilePath)
+    if (!(task instanceof Map) || !(task.steps instanceof List)) {
+      localSteps.error("Unsupported ACR task structure in ${acbFilePath}")
+    }
+
+    String taskText = task.toString().toLowerCase(java.util.Locale.ROOT)
+    if (!taskText.find(/arm64|aarch64|qemu/)) {
+      localSteps.echo 'No ARM64 or QEMU references found; leaving ACR task unchanged'
+      return
+    }
+
+    def steps = task.steps
+    if (!steps.every { it instanceof Map && it.id instanceof String }) {
+      localSteps.error("ACR task steps must have explicit IDs in ${acbFilePath}")
+    }
+
+    def ids = steps.collect { it.id }
+    if (ids.toSet().size() != ids.size()) {
+      localSteps.error("Duplicate ACR task step IDs in ${acbFilePath}")
+    }
+
+    def requiredIds = [
+      'runtime-amd64',
+      'push-images',
+      'manifest-create',
+      'manifest-push'
+    ]
+
+    def missingIds = requiredIds.findAll { !ids.contains(it) }
+    if (!missingIds.isEmpty()) {
+      localSteps.error(
+        "Unsupported multi-architecture ACR template in ${acbFilePath}; " +
+        "missing recognised steps: ${missingIds.join(', ')}"
+      )
+    }
+
+    if (!steps.every { step ->
+      step.when instanceof List &&
+        step.when.every { it instanceof String && (it == '-' || ids.contains(it)) }
+    }) {
+      localSteps.error("Unsupported ACR task dependencies in ${acbFilePath}")
+    }
+
+    def image = "{{.Run.Registry}}/${dockerImage.getBaseShortName()}".toString()
+    def amdImage = "${image}-amd64".toString()
+    def armImage = "${image}-arm64".toString()
+    def manifest = steps.find { it.id == 'manifest-create' }
+    def manifestPush = steps.find { it.id == 'manifest-push' }
+
+    def expectedCreate = ['docker', 'manifest', 'create', image, amdImage, armImage]
+    def expectedAmend = [
+      'docker', 'manifest', 'create', '--amend', image, amdImage, armImage
+    ]
+
+    if (!(manifest.cmd instanceof String) ||
+        !(manifest.cmd.tokenize() in [expectedCreate, expectedAmend])) {
+      localSteps.error("Unsupported manifest-create command in ${acbFilePath}")
+    }
+
+    if (!(manifestPush.cmd instanceof String) ||
+        manifestPush.cmd.tokenize() !=
+          ['docker', 'manifest', 'push', '--purge', image]) {
+      localSteps.error("Unsupported manifest-push command in ${acbFilePath}")
+    }
+
+    def runtime = steps.find { it.id == 'runtime-amd64' }
+    if (!(runtime.build instanceof String) ||
+        !runtime.build.tokenize().join(' ').contains('--platform linux/amd64') ||
+        !runtime.build.tokenize().join(' ').contains("-t ${amdImage} ")) {
+      localSteps.error("Unsupported AMD64 runtime build in ${acbFilePath}")
+    }
+
+    def push = steps.find { it.id == 'push-images' }
+    if (!(push.push instanceof List) ||
+        !push.push.every { it instanceof String } ||
+        !push.push.contains(amdImage) ||
+        !push.push.contains(armImage)) {
+      localSteps.error("Unsupported image push list in ${acbFilePath}")
+    }
+
+    def removedIds = [
+      'setup-qemu',
+      'pull-base-image-arm64',
+      'pull-base-arm64',
+      'base-arm64',
+      'runtime-arm64'
+    ] as Set
+
+    task.steps = steps.findAll { !removedIds.contains(it.id) }
+
+    task.steps.each { step ->
+      def dependencies = step.when.findAll { !removedIds.contains(it) }
+      step.when = dependencies ?: ['-']
+    }
+
+    push.push = push.push.findAll {
+      it != armImage && !it.endsWith(':arm64')
+    }
+
+    // Publish the normal tag as an AMD64-only manifest.
+    manifest.cmd = "docker manifest create ${image} ${amdImage}".toString()
+
+    def remainingIds = task.steps.collect { it.id } as Set
+    if (!task.steps.every { step ->
+      step.when.every { it == '-' || remainingIds.contains(it) }
+    }) {
+      localSteps.error("Dangling ACR task dependencies in ${acbFilePath}")
+    }
+
+    if (task.toString().toLowerCase().find(/arm64|aarch64|qemu/)) {
+      localSteps.error(
+        "Unrecognised ARM references remain in ${acbFilePath}; refusing to run"
+      )
+    }
+
+    localSteps.writeYaml(file: acbFilePath, data: task, overwrite: true)
+    localSteps.echo 'Generated AMD64-only ACR task; source template unchanged'
   }
 }

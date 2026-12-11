@@ -1129,6 +1129,27 @@ Then you can run the build and test tasks as described above.
 
 If you use AKS deployments, a docker image is built and pushed remotely to ACR.
 
+### ARM64 image builds
+
+Container builds publish AMD64 images by default. To additionally build
+and publish ARM64 images on pull requests and master, add
+`enableArmDockerBuild()` inside your pipeline configuration:
+
+```groovy
+withPipeline(type, product, component) {
+  enableArmDockerBuild()
+}
+```
+
+Omit this call if your application only requires AMD64 images.
+
+Existing `acb.tpl.yaml` files do not need to be modified. Architecture
+selection is handled by the shared library during the build.
+
+Use a library version that includes this feature.
+
+### Custom ACR tasks
+
 You can optionally make this build faster by using explicit ACR tasks, in a `acb.tpl.yaml` file located at the root of your project (watch out, the extension is .yaml, not .yml).
 
 This is particularly effective for nodejs projects pulling loads of npm packages.
