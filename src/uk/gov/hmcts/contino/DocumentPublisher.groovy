@@ -32,8 +32,12 @@ class DocumentPublisher implements Serializable {
   private def publish(containerName, documents) {
     def database = cosmosDbTargetResolver.databaseName()
     documents.each {
-      steps.azureCosmosDBCreateDocument(container: containerName, credentialsId: 'cosmos-connection', database: database, document: it)
+      publishDocument(database, containerName, it)
     }
+  }
+
+  void publishDocument(String database, String containerName, String document) {
+    steps.azureCosmosDBCreateDocument(container: containerName, credentialsId: 'cosmos-connection', database: database, document: document)
   }
 
   String wrapWithBuildInfo(fileName, json) {
