@@ -16,7 +16,10 @@ def call(Map params = [:]) {
     'hmcts-jenkins-j-to-z-3',
     'hmcts-jenkins-allowed-branches',
     'hmcts-jenkins-tag-verification',
-    'hmcts-jenkins-ssh-tf-fallback'
+    'hmcts-jenkins-ssh-tf-fallback',
+    'hmcts-jenkins-sds',
+    'hmcts-jenkins-sds-2',
+    'hmcts-jenkins-sds-3'
   ]
   def container = params.container ?: 'github-app-rate-limits'
   def database = params.database ?: 'jenkins'
