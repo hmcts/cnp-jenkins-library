@@ -10,7 +10,6 @@ def call(Map<String, String> params) {
     def azureConfigName = 'jenkins'
     def currentEnvironment = environment ?: env.DEPLOYMENT_ENVIRONMENT
     if (AgentSelector.isRunningOnEnvironmentAgent(env, currentEnvironment, product)) {
-      println "Running on environment agent for environment: ${currentEnvironment}"
       azureConfigName = AgentSelector.normaliseEnvironment(currentEnvironment)
     }
 
