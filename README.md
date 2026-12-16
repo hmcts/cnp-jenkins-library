@@ -1109,9 +1109,8 @@ If you use AKS deployments, a docker image is built and pushed remotely to ACR.
 
 ### ARM64 image builds
 
-Container builds publish AMD64 images by default. To additionally build
-and publish ARM64 images on pull requests and master, add
-`enableArmDockerBuild()` inside your pipeline configuration:
+For supported `acb.tpl.yaml` templates, the library removes recognised ARM64
+build steps from the generated ACR task by default. To retain those steps, add:
 
 ```groovy
 withPipeline(type, product, component) {
@@ -1119,10 +1118,11 @@ withPipeline(type, product, component) {
 }
 ```
 
-Omit this call if your application only requires AMD64 images.
+The opt-in leaves the template's build steps unchanged; the template must
+already define an ARM64 build. The source `acb.tpl.yaml` is not modified.
 
-Existing `acb.tpl.yaml` files do not need to be modified. Architecture
-selection is handled by the shared library during the build.
+Some template layouts are not supported and may cause the build to fail.
+For builds without an `acb.tpl.yaml`, the opt-in currently has no effect.
 
 Use a library version that includes this feature.
 

@@ -302,7 +302,7 @@ def call(params) {
                 if (fileExists(acbTemplateFilePath)) {
                   acr.runWithTemplate(acbTemplateFilePath, dockerImage, config.armDockerBuild)
                 } else {
-                  acr.build(dockerImage, buildArgs, config.armDockerBuild)
+                  acr.build(dockerImage, buildArgs)
                 }
                 builder.checkContainerRuntimeVersion(dockerImage)
               }

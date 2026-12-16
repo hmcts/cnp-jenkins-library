@@ -184,24 +184,6 @@ class Acr extends Az {
     }
   }
 
-  /**
-   * Build an image with optional ARM64 support.
-   *
-   * @param dockerImage the Docker image to build
-   * @param additionalArgs additional arguments to pass to acr build
-   * @param armDockerBuild whether to enable ARM64 builds
-   * @return stdout of the build step
-   */
-  def build(dockerImage, additionalArgs, boolean armDockerBuild) {
-    if (armDockerBuild) {
-      throw new UnsupportedOperationException(
-        'ARM64 builds without an ACR template are not implemented yet'
-      )
-    }
-
-    build(dockerImage, additionalArgs)
-  }
-
   // ==================== Private Helper Methods ====================
 
   /**
@@ -790,13 +772,6 @@ class Acr extends Az {
 
     // Publish the normal tag as an AMD64-only manifest.
     manifest.cmd = "docker manifest create ${image} ${amdImage}".toString()
-
-    def remainingIds = task.steps.collect { it.id } as Set
-    if (!task.steps.every { step ->
-      step.when.every { it == '-' || remainingIds.contains(it) }
-    }) {
-      localSteps.error("Dangling ACR task dependencies in ${acbFilePath}")
-    }
 
     if (task.toString().toLowerCase().find(/arm64|aarch64|qemu/)) {
       localSteps.error(
