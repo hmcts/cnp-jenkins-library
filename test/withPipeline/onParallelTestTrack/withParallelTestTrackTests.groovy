@@ -77,7 +77,8 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     def baseSh = helper.allowedMethodCallbacks.find { it.key.name == "sh" && it.key.args == [Map.class] }.value
     helper.registerAllowedMethod("sh", [Map.class], { Map m ->
       if (m.get('script')?.contains('acr repository show-tags')) {
-        return "${commitTag}-abcdefg-${binding.getVariable('env').LAST_COMMIT_TIMESTAMP}"
+        def env = binding.getVariable('env')
+        return "${commitTag}-${env.GIT_COMMIT.take(7)}-${env.LAST_COMMIT_TIMESTAMP}"
       }
       return baseSh.call(m)
     })
@@ -102,7 +103,7 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     assertThat(helper.callStack.any { it.methodName == 'withSonarQubeEnv' }).isTrue()
     assertThat(helper.callStack.any { it.methodName == 'waitForQualityGate' }).isTrue()
     assertThat(stageNames()).contains('Unit tests and Sonar scan')
-    assertThat(stageNames()).doesNotContain('Security Checks', 'Docker Build', 'Promote Docker Image')
+    assertThat(stageNames()).doesNotContain('Security Checks', 'Tech Stack', 'Docker Build', 'Promote Docker Image')
   }
 
   protected StubFor looseBuilder(Class builderClass) {
@@ -139,20 +140,7 @@ class withJavaPipelineWithParallelTestTrackOnPreviewTests extends ParallelTestTr
 
   @Test
   void PipelineRunsTestsAndDeploymentInParallel() {
-    def stubBuilder = new StubFor(GradleBuilder)
-    stubBuilder.demand.with {
-      setupToolVersion(0..2) {}
-      addVersionInfo(0..2) {}
-      build(0..2) {}
-      test(0..2) {}
-      securityCheck(0..2) {}
-      techStackMaintenance(0..2) {}
-      sonarScan(0..2) {}
-      checkContainerRuntimeVersion(0..2) {}
-      smokeTest(0..2) {}
-      e2eTest(0..2) {}
-      functionalTest(0..2) {}
-    }
+    def stubBuilder = looseBuilder(GradleBuilder)
 
     binding.getVariable('env').putAt('CHANGE_URL', 'http://github.com/some-repo/pr/16')
     binding.getVariable('env').putAt('CHANGE_TITLE', 'Some change')
@@ -176,20 +164,7 @@ class withNodeJsPipelineWithParallelTestTrackOnPreviewTests extends ParallelTest
 
   @Test
   void PipelineRunsTestsAndDeploymentInParallel() {
-    def stubBuilder = new StubFor(YarnBuilder)
-    stubBuilder.demand.with {
-      setupToolVersion(0..2) {}
-      addVersionInfo(0..2) {}
-      build(0..2) {}
-      test(0..2) {}
-      securityCheck(0..2) {}
-      techStackMaintenance(0..2) {}
-      sonarScan(0..2) {}
-      checkContainerRuntimeVersion(0..2) {}
-      smokeTest(0..2) {}
-      e2eTest(0..2) {}
-      functionalTest(0..2) {}
-    }
+    def stubBuilder = looseBuilder(YarnBuilder)
 
     binding.getVariable('env').putAt('CHANGE_URL', 'http://github.com/some-repo/pr/16')
     binding.getVariable('env').putAt('CHANGE_TITLE', 'Some change')
@@ -516,7 +491,7 @@ class withJavaPipelineWithParallelTestTrackRebuildOnMasterTests extends Reversed
     assertRebuildRanTheTestsOnly(false)
     // the deploy track runs first here, so prod coming after the quality gate means it waited for the tests
     int sonarIdx = lastIndexOf { it.methodName == 'waitForQualityGate' }
-    int prodIdx = lastIndexOf { it.methodName == 'sectionDeployToEnvironment' }
+    int prodIdx = indexOf { it.methodName == 'sectionDeployToEnvironment' && it.args[0].environment == 'prod' }
     assertThat(prodIdx).isGreaterThan(sonarIdx)
   }
 }
