@@ -429,8 +429,9 @@ def call(params) {
       if (noSkipImgBuild) {
         tracks["Security Checks"] = securityTrack
       } else {
-        // Only Promote Docker Image creates the commit tag, and in the split it runs once the security checks
-        // have passed, so an existing tag means they passed for this commit; the tests may not have.
+        // Only promotion creates the commit tag (Promote Docker Image, or the preview branch's promotion before
+        // it deploys), and in the split both run once the security checks have passed, so an existing tag means
+        // they passed for this commit; the tests may not have.
         parallelTracks.setSecurityPassed()
       }
       tracks["Build and deploy"] = deployTrack

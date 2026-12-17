@@ -117,6 +117,7 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
       techStackMaintenance(0..2) {}
       sonarScan(0..2) {}
       checkContainerRuntimeVersion(0..2) {}
+      runConsumerTests(0..2) { a, b -> }
       smokeTest(0..2) {}
       e2eTest(0..2) {}
       functionalTest(0..2) {}
@@ -203,22 +204,7 @@ abstract class ReversedParallelTestTrackTests extends ParallelTestTrackTests {
   }
 
   protected StubFor stubGradleBuilder() {
-    def stubBuilder = new StubFor(GradleBuilder)
-    stubBuilder.demand.with {
-      setupToolVersion(0..2) {}
-      addVersionInfo(0..2) {}
-      build(0..2) {}
-      test(0..2) {}
-      securityCheck(0..2) {}
-      techStackMaintenance(0..2) {}
-      sonarScan(0..2) {}
-      checkContainerRuntimeVersion(0..2) {}
-      runConsumerTests(0..2) { a, b -> }
-      smokeTest(0..2) {}
-      e2eTest(0..2) {}
-      functionalTest(0..2) {}
-    }
-    return stubBuilder
+    return looseBuilder(GradleBuilder)
   }
 
   protected int indexOf(Closure matcher, int from = 0) {
@@ -493,5 +479,26 @@ class withJavaPipelineWithParallelTestTrackRebuildOnMasterTests extends Reversed
     int sonarIdx = lastIndexOf { it.methodName == 'waitForQualityGate' }
     int prodIdx = indexOf { it.methodName == 'sectionDeployToEnvironment' && it.args[0].environment == 'prod' }
     assertThat(prodIdx).isGreaterThan(sonarIdx)
+  }
+
+  @Test
+  void RebuildWhoseTestsFailAgainNeverReachesProd() {
+    imageAlreadyPromoted("staging")
+    helper.registerAllowedMethod("waitForQualityGate", { [status: 'ERROR'] })
+    helper.registerAllowedMethod("error", [String.class], { String msg -> throw new RuntimeException(msg) })
+
+    boolean failed = false
+    looseBuilder(GradleBuilder).use {
+      try {
+        runScript("testResources/$jenkinsFile")
+      } catch (Exception ignored) {
+        failed = true
+      }
+    }
+
+    assertThat(failed).isTrue()
+    assertThat(indexOf { it.methodName == 'sectionDeployToEnvironment' && it.args[0].environment == 'prod' }).isEqualTo(-1)
+    assertThat(indexOf { it.methodName == 'sectionSyncBranchesWithMaster' }).isEqualTo(-1)
+    assertThat(stageNames()).doesNotContain('Create release')
   }
 }
