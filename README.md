@@ -20,6 +20,7 @@
 - [Tool versions](#tool-versions)
 - [Contract testing with Pact](#contract-testing-with-pact)
 - [Troubleshooting](#troubleshooting)
+- [Recovery After Failed Builds](#recovery-after-failed-builds)
 - [Library controls](#library-controls)
 - [Contributing](#contributing)
 
@@ -1349,6 +1350,45 @@ On searching for this, you will be directed to [/vars/approvedTerraformInfrastru
 This file calls a class named [TerraformInfraApprovals](https://github.com/hmcts/cnp-jenkins-library/blob/48109489e4a1075196142f9c1022c38be1f52ddf/src/uk/gov/hmcts/pipeline/TerraformInfraApprovals.groovy#L23).
 
 This file will point to the repository which defines, in json syntax, which infrastructure resources and modules are approved for use at the [global](https://github.com/hmcts/cnp-jenkins-config/blob/master/terraform-infra-approvals/global.json) and [project](https://github.com/hmcts/cnp-jenkins-config/blob/master/terraform-infra-approvals/bulk-scan-shared-infrastructure.json) level.
+
+## Recovery After Failed Builds
+
+Recovery is enabled by default for the app pipeline. No Jenkinsfile changes are
+required to reuse successful work from the immediately previous failed build.
+
+Recovery requires the same job, branch, repository, Git commit and shared-library
+name/version, plus an explicit failed-pipeline record. Failure cause does not
+limit recovery: clearly successful eligible steps can be reused after any
+failure. Missing or ambiguous records and Cosmos query errors run the normal
+pipeline. Existing metrics without explicit outcomes are not reused.
+The first build using this library version records metrics needed by later builds.
+
+The visible `Check previous build (Cosmos DB)` stage runs in parallel with
+`ACR Migration Check`, after checkout and before compilation. It reports the
+previous build checked, Cosmos record count, failed step outcomes and eligible
+steps, or why no query was made.
+
+Recovery skips the whole static-checks group, including unit tests, Sonar,
+security checks and the Docker build, rather than individual steps. The
+previous build must have an explicit successful group record or a valid record
+showing that it reused the group from an earlier build. If a Dockerfile exists,
+the image for this commit must still exist in ACR; otherwise the group runs normally.
+Artifacts and test reports are not restored. Checkout, setup, compilation, image
+promotion and deployment are not skipped by recovery. When the parallel test
+track is enabled, recovery does not skip its separate tracks.
+
+The Cosmos reader reuses the Azure Cosmos DB plugin's cached client and the
+existing `cosmos-connection` credential, respecting `PIPELINE_METRICS_DATABASE`.
+That credential needs query permission in addition to its existing write access.
+Plugin/API incompatibility disables recovery for that build. The SDK client stays
+on the controller and is never serialized into pipeline state.
+
+Set the environment variable `DISABLE_BUILD_RECOVERY=true` to force a full build.
+The app pipeline does not retry within the same build. Recovery applies only to
+a newly triggered build; older retry-attempt metrics are not reused.
+Reused steps emit `SKIPPED` metrics pointing to the previous build. These
+records can be reused by subsequent builds with the same identity; recovery
+trusts the previous skip without rechecking the original source build.
 
 ## Library Controls
 
