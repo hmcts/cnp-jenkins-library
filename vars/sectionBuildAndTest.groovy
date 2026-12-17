@@ -218,15 +218,11 @@ def call(params) {
 
   def deployTrack = {
     withEnvironmentAgent(environment, product) {
-      // An image for this commit means an earlier run built it, but not that its tests passed, so only the
-      // image build is skipped.
-      if (noSkipImgBuild) {
-        if (branches['Docker Build']) {
-          stageWithAgent('Docker Build', product, branches['Docker Build'])
-        }
-        if (branches['Docker Test Build']) {
-          stageWithAgent('Docker Test Build', product, branches['Docker Test Build'])
-        }
+      if (branches['Docker Build']) {
+        stageWithAgent('Docker Build', product, branches['Docker Build'])
+      }
+      if (branches['Docker Test Build']) {
+        stageWithAgent('Docker Test Build', product, branches['Docker Test Build'])
       }
 
       timeoutWithMsg(time: 15, unit: 'MINUTES', action: 'Waiting for Security Checks') {
@@ -283,7 +279,8 @@ def call(params) {
         }
       }
 
-      if (dockerFileExists) {
+      // An existing commit tag means this commit's image is already built, so only the build is skipped.
+      if (dockerFileExists && noSkipImgBuild) {
         branches["Docker Build"] = {
           withAcrClient(subscription) {
             def acbTemplateFilePath = 'acb.tpl.yaml'
@@ -315,7 +312,7 @@ def call(params) {
       }
 
       onMaster {
-        if (config.dockerTestBuild && fileExists('build.gradle') && dockerFileExists) {
+        if (config.dockerTestBuild && fileExists('build.gradle') && dockerFileExists && noSkipImgBuild) {
           branches["Docker Test Build"] = {
             withAcrClient(subscription) {
               def dockerfileTest = 'Dockerfile_test'
@@ -429,7 +426,13 @@ def call(params) {
       // aborting it mid terraform apply or helm upgrade would leave the environment half deployed.
       def tracks = [failFast: projectBranch.isPR() || projectBranch.isPreview()]
       tracks["Unit tests and Sonar scan"] = testTrack
-      tracks["Security Checks"] = securityTrack
+      if (noSkipImgBuild) {
+        tracks["Security Checks"] = securityTrack
+      } else {
+        // Only Promote Docker Image creates the commit tag, and in the split it runs once the security checks
+        // have passed, so an existing tag means they passed for this commit; the tests may not have.
+        parallelTracks.setSecurityPassed()
+      }
       tracks["Build and deploy"] = deployTrack
       parallel tracks
 

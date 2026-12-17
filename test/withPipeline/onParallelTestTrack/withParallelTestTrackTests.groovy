@@ -71,6 +71,58 @@ abstract class ParallelTestTrackTests extends BaseCnpPipelineTest {
     return helper.callStack.findAll { it.methodName == "stage" }.collect { it.args[0].toString() }
   }
 
+  // Pretends an earlier run of this commit promoted its image, as a split run whose tests failed after the
+  // security checks passed does.
+  protected void imageAlreadyPromoted(String commitTag) {
+    def baseSh = helper.allowedMethodCallbacks.find { it.key.name == "sh" && it.key.args == [Map.class] }.value
+    helper.registerAllowedMethod("sh", [Map.class], { Map m ->
+      if (m.get('script')?.contains('acr repository show-tags')) {
+        return "${commitTag}-abcdefg-${binding.getVariable('env').LAST_COMMIT_TIMESTAMP}"
+      }
+      return baseSh.call(m)
+    })
+    helper.registerAllowedMethod("when", [boolean, Closure.class], { boolean condition, Closure body ->
+      if (condition) {
+        body.call()
+      }
+    })
+  }
+
+  protected void assertRebuildRanTheTestsOnly(boolean expectedFailFast) {
+    def skipEcho = helper.callStack.find { it.methodName == 'echo' && it.args[0].toString().contains('Checking if we should skip image build') }
+    assertThat(skipEcho.args[0].toString()).contains('hasTag: true')
+
+    def parallelCalls = helper.callStack.findAll { it.methodName == 'parallel' && it.args[0] instanceof Map && it.args[0].containsKey('Build and deploy') }
+    assertThat(parallelCalls).hasSize(1)
+    Map tracks = parallelCalls[0].args[0]
+    assertThat(tracks.failFast).isEqualTo(expectedFailFast)
+    assertThat(tracks.keySet()).contains("Unit tests and Sonar scan", "Build and deploy")
+    assertThat(tracks.keySet()).doesNotContain("Security Checks")
+
+    assertThat(helper.callStack.any { it.methodName == 'withSonarQubeEnv' }).isTrue()
+    assertThat(helper.callStack.any { it.methodName == 'waitForQualityGate' }).isTrue()
+    assertThat(stageNames()).contains('Unit tests and Sonar scan')
+    assertThat(stageNames()).doesNotContain('Security Checks', 'Docker Build', 'Promote Docker Image')
+  }
+
+  protected StubFor looseBuilder(Class builderClass) {
+    def stubBuilder = new StubFor(builderClass)
+    stubBuilder.demand.with {
+      setupToolVersion(0..2) {}
+      addVersionInfo(0..2) {}
+      build(0..2) {}
+      test(0..2) {}
+      securityCheck(0..2) {}
+      techStackMaintenance(0..2) {}
+      sonarScan(0..2) {}
+      checkContainerRuntimeVersion(0..2) {}
+      smokeTest(0..2) {}
+      e2eTest(0..2) {}
+      functionalTest(0..2) {}
+    }
+    return stubBuilder
+  }
+
   protected void assertSplitStageLayout() {
     def stages = stageNames()
     assertThat(stages).doesNotContain("Static checks / Container build")
@@ -112,57 +164,6 @@ class withJavaPipelineWithParallelTestTrackOnPreviewTests extends ParallelTestTr
     assertTracksRanInParallel()
     assertThat(helper.callStack.any { it.methodName == 'stage' && it.args[0] == 'Promote Docker Image' }).isTrue()
     assertSplitStageLayout()
-  }
-}
-
-class withJavaPipelineWithParallelTestTrackRebuildTests extends ParallelTestTrackTests {
-  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrack.jenkins"
-
-  withJavaPipelineWithParallelTestTrackRebuildTests() {
-    super("PR-999", jenkinsFile)
-  }
-
-  @Test
-  void RebuildOfACommitWhoseImageExistsStillRunsTheTests() {
-    def baseSh = helper.allowedMethodCallbacks.find { it.key.name == "sh" && it.key.args == [Map.class] }.value
-    helper.registerAllowedMethod("sh", [Map.class], { Map m ->
-      if (m.get('script')?.contains('acr repository show-tags')) {
-        // the image an earlier run of this commit pushed before its tests failed
-        return "pr-999-abcdefg-${binding.getVariable('env').LAST_COMMIT_TIMESTAMP}"
-      }
-      return baseSh.call(m)
-    })
-    helper.registerAllowedMethod("when", [boolean, Closure.class], { boolean condition, Closure body ->
-      if (condition) {
-        body.call()
-      }
-    })
-    binding.getVariable('env').putAt('CHANGE_URL', 'http://github.com/some-repo/pr/16')
-    binding.getVariable('env').putAt('CHANGE_TITLE', 'Some change')
-
-    def stubBuilder = new StubFor(GradleBuilder)
-    stubBuilder.demand.with {
-      setupToolVersion(0..2) {}
-      addVersionInfo(0..2) {}
-      build(0..2) {}
-      test(0..2) {}
-      securityCheck(0..2) {}
-      techStackMaintenance(0..2) {}
-      sonarScan(0..2) {}
-      checkContainerRuntimeVersion(0..2) {}
-      smokeTest(0..2) {}
-      e2eTest(0..2) {}
-      functionalTest(0..2) {}
-    }
-    stubBuilder.use {
-      runScript("testResources/$jenkinsFile")
-    }
-
-    def skipEcho = helper.callStack.find { it.methodName == 'echo' && it.args[0].toString().contains('Checking if we should skip image build') }
-    assertThat(skipEcho.args[0].toString()).contains('hasTag: true')
-    assertTracksRanInParallel()
-    assertThat(stageNames()).contains('Unit tests and Sonar scan', 'Security Checks')
-    assertThat(stageNames()).doesNotContain('Docker Build', 'Promote Docker Image')
   }
 }
 
@@ -452,5 +453,70 @@ class withJavaPipelineWithParallelTestTrackSecurityFailureOnMasterTests extends 
     assertThat(gateChecks).containsExactly(true)
     assertThat(indexOf { it.methodName == 'sectionDeployToAKS' }).isEqualTo(-1)
     assertThat(indexOf { it.methodName == 'sectionSyncBranchesWithMaster' }).isEqualTo(-1)
+  }
+}
+
+class withJavaPipelineWithParallelTestTrackRebuildOnPreviewTests extends ParallelTestTrackTests {
+  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrack.jenkins"
+
+  withJavaPipelineWithParallelTestTrackRebuildOnPreviewTests() {
+    super("PR-999", jenkinsFile)
+  }
+
+  @Test
+  void RebuildOfACommitWhoseImageWasPromotedStillRunsTheTests() {
+    imageAlreadyPromoted("pr-999")
+    binding.getVariable('env').putAt('CHANGE_URL', 'http://github.com/some-repo/pr/16')
+    binding.getVariable('env').putAt('CHANGE_TITLE', 'Some change')
+
+    looseBuilder(GradleBuilder).use {
+      runScript("testResources/$jenkinsFile")
+    }
+
+    assertRebuildRanTheTestsOnly(true)
+  }
+}
+
+class withNodeJsPipelineWithParallelTestTrackRebuildOnPreviewTests extends ParallelTestTrackTests {
+  final static jenkinsFile = "exampleNodeJsPipelineWithParallelTestTrack.jenkins"
+
+  withNodeJsPipelineWithParallelTestTrackRebuildOnPreviewTests() {
+    super("PR-999", jenkinsFile)
+  }
+
+  @Test
+  void RebuildOfACommitWhoseImageWasPromotedStillRunsTheTests() {
+    imageAlreadyPromoted("pr-999")
+    binding.getVariable('env').putAt('CHANGE_URL', 'http://github.com/some-repo/pr/16')
+    binding.getVariable('env').putAt('CHANGE_TITLE', 'Some change')
+
+    looseBuilder(YarnBuilder).use {
+      runScript("testResources/$jenkinsFile")
+    }
+
+    assertRebuildRanTheTestsOnly(true)
+  }
+}
+
+class withJavaPipelineWithParallelTestTrackRebuildOnMasterTests extends ReversedParallelTestTrackTests {
+  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrack.jenkins"
+
+  withJavaPipelineWithParallelTestTrackRebuildOnMasterTests() {
+    super("master", jenkinsFile)
+  }
+
+  @Test
+  void RebuildOfACommitWhoseImageWasPromotedRunsTheTestsBeforeProd() {
+    imageAlreadyPromoted("staging")
+
+    looseBuilder(GradleBuilder).use {
+      runScript("testResources/$jenkinsFile")
+    }
+
+    assertRebuildRanTheTestsOnly(false)
+    // the deploy track runs first here, so prod coming after the quality gate means it waited for the tests
+    int sonarIdx = lastIndexOf { it.methodName == 'waitForQualityGate' }
+    int prodIdx = lastIndexOf { it.methodName == 'sectionDeployToEnvironment' }
+    assertThat(prodIdx).isGreaterThan(sonarIdx)
   }
 }
