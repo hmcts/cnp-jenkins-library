@@ -45,6 +45,19 @@ class AppPipelineConfigTest extends Specification {
       assertThat(pipelineConfig.parallelTestTrack).isFalse()
   }
 
+  def "ARM Docker builds are disabled by default"() {
+    expect:
+      !pipelineConfig.armDockerBuild
+  }
+
+  def "ARM Docker builds can be enabled through the DSL"() {
+    when:
+      dsl.enableArmDockerBuild()
+
+    then:
+      pipelineConfig.armDockerBuild
+  }
+
   def "ensure securityScan can be set in steps"() {
     when:
       dsl.enableSecurityScan()

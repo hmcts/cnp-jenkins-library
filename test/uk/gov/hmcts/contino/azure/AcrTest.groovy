@@ -1,5 +1,6 @@
 package uk.gov.hmcts.contino.azure
 
+import org.yaml.snakeyaml.Yaml
 import spock.lang.Specification
 import uk.gov.hmcts.contino.DockerImage
 import uk.gov.hmcts.contino.JenkinsStepMock
@@ -102,6 +103,7 @@ class AcrTest extends Specification {
 
   def "runWithTemplate() should evaluate the acb.yaml file from the passed template then run the acr run command"() {
     given:
+      steps.readYaml(_) >> [version: '1.0-preview-1', steps: []]
       def mockFile = Mock(File, constructorArgs :["./acb.tpl.yaml"])
       dockerImage.getRepositoryName() >> IMAGE_REPO
       dockerImage.getBaseShortName() >> IMAGE_NAME
@@ -144,6 +146,7 @@ class AcrTest extends Specification {
       new File(workspace, 'acb.tpl.yaml').text = 'image: {{REGISTRY_NAME}}.azurecr.io/{{CI_IMAGE_TAG}}\n'
       def rendered = []
       steps = Mock(JenkinsStepMock)
+      steps.readYaml(_) >> [version: '1.0-preview-1', steps: []]
       steps.env >> [DUAL_ACR_PUBLISH_ENABLED: 'true', SECONDARY_REGISTRY_NAME: 'hmctsold',
                     SECONDARY_REGISTRY_RESOURCE_GROUP: 'old-rg', SECONDARY_REGISTRY_SUBSCRIPTION: 'old-sub']
       acr = new Acr(steps, SUBSCRIPTION, REGISTRY_NAME, REGISTRY_RESOURCE_GROUP, REGISTRY_SUBSCRIPTION)
@@ -230,6 +233,7 @@ class AcrTest extends Specification {
   def "master template builds isolate tasks in both registries (existing task: #existingTask)"() {
     given:
       steps = Mock(JenkinsStepMock)
+      steps.readYaml(_) >> [version: '1.0-preview-1', steps: []]
       steps.env >> [DUAL_ACR_PUBLISH_ENABLED: 'true', SECONDARY_REGISTRY_NAME: 'hmctsold',
                     SECONDARY_REGISTRY_RESOURCE_GROUP: 'old-rg', SECONDARY_REGISTRY_SUBSCRIPTION: 'old-sub']
       acr = new Acr(steps, SUBSCRIPTION, REGISTRY_NAME, REGISTRY_RESOURCE_GROUP, REGISTRY_SUBSCRIPTION)
@@ -348,6 +352,7 @@ class AcrTest extends Specification {
 
   def "runWithTemplate() should detect cross-registry pulls and use task-based execution with repository-specific task name"() {
     given:
+      steps.readYaml(_) >> [version: '1.0-preview-1', steps: []]
       dockerImage.getRepositoryName() >> IMAGE_REPO
       dockerImage.getBaseShortName() >> IMAGE_NAME
       def identityJson = '{"userAssignedIdentities":{"/subscriptions/sub-id/resourcegroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mi":{"clientId":"client-id-123"}}}'
@@ -646,4 +651,146 @@ class AcrTest extends Specification {
                     it.get('script').contains("acr purge")})
   }
 
+  @spock.lang.Unroll
+  def "default transforms #fixture for both registries"() {
+    given:
+      def stream = getClass().getResourceAsStream("/${fixture}")
+      assert stream != null: "Missing test fixture: ${fixture}"
+      String template = stream.withCloseable { it.getText('UTF-8') }
+
+      steps = Mock(JenkinsStepMock.class)
+      steps.env >> [
+        DUAL_ACR_PUBLISH_ENABLED: 'true',
+        SECONDARY_REGISTRY_NAME: 'hmctsold',
+        SECONDARY_REGISTRY_RESOURCE_GROUP: 'old-rg',
+        SECONDARY_REGISTRY_SUBSCRIPTION: 'old-sub'
+      ]
+      acr = new Acr(
+        steps, SUBSCRIPTION, REGISTRY_NAME,
+        REGISTRY_RESOURCE_GROUP, REGISTRY_SUBSCRIPTION
+      )
+
+      dockerImage.getRepositoryName() >> IMAGE_REPO
+      dockerImage.getBaseShortName() >> IMAGE_NAME
+      dockerImage.getImageTag() >> IMAGE_TAG
+
+      def reads = 0
+      def writtenTasks = []
+      def commands = []
+
+      steps.readYaml(_) >> {
+        String registry = reads++ == 0 ? REGISTRY_NAME : 'hmctsold'
+        String rendered = template
+          .replace('{{CI_IMAGE_TAG}}', IMAGE_NAME)
+          .replace('{{REGISTRY_NAME}}', registry)
+        new Yaml().load(rendered)
+      }
+      steps.writeYaml(_) >> { Map args -> writtenTasks << args.data }
+      steps.fileExists('acb.yaml') >> false
+      steps.sh(_) >> { Map args ->
+        commands << args.script.toString()
+        ''
+      }
+      steps.error(_) >> { args ->
+        throw new IllegalStateException(args[0].toString())
+      }
+
+    when:
+      acr.runWithTemplate('acb.tpl.yaml', dockerImage, false)
+
+    then:
+      writtenTasks.size() == 2
+
+      writtenTasks.every { task ->
+        def ids = task.steps.collect { it.id }
+        def push = task.steps.find { it.id == 'push-images' }
+        def manifest = task.steps.find { it.id == 'manifest-create' }
+        String image = '{{.Run.Registry}}/' + IMAGE_NAME
+
+        assert ids.contains('runtime-amd64')
+        assert ids.contains('base-amd64')
+        assert !ids.contains('runtime-arm64')
+        assert !ids.contains('setup-qemu')
+        assert !task.toString().toLowerCase().contains('arm64')
+        assert push.push.contains("${image}-amd64".toString())
+        assert push.when == ['runtime-amd64']
+        assert manifest.cmd == "docker manifest create ${image} ${image}-amd64".toString()
+        assert task.steps.every { step ->
+          step.when.every { it == '-' || ids.contains(it) }
+        }
+        true
+      }
+
+      commands.any { it.contains("acr run -r ${REGISTRY_NAME}") }
+      commands.any { it.contains('acr run -r hmctsold') }
+
+    where:
+      fixture << ['plum-frontend-acb.yaml', 'toffee-frontend-acb.yaml']
+  }
+
+  def "ARM opt-in leaves the generated task unchanged"() {
+    given:
+      dockerImage.getRepositoryName() >> IMAGE_REPO
+      dockerImage.getBaseShortName() >> IMAGE_NAME
+      dockerImage.getImageTag() >> IMAGE_TAG
+      steps.fileExists('acb.yaml') >> false
+      steps.sh(_) >> ''
+
+    when:
+      acr.runWithTemplate('acb.tpl.yaml', dockerImage, true)
+
+    then:
+      0 * steps.readYaml(_)
+      0 * steps.writeYaml(_)
+  }
+
+  def "AMD64-only template is left unchanged"() {
+    given:
+      dockerImage.getRepositoryName() >> IMAGE_REPO
+      dockerImage.getBaseShortName() >> IMAGE_NAME
+      dockerImage.getImageTag() >> IMAGE_TAG
+      steps.readYaml(_) >> [
+        version: '1.0-preview-1',
+        steps: [[id: 'build', build: '--platform linux/amd64 .']]
+      ]
+      steps.fileExists('acb.yaml') >> false
+      steps.sh(_) >> ''
+
+    when:
+      acr.runWithTemplate('acb.tpl.yaml', dockerImage, false)
+
+    then:
+      0 * steps.writeYaml(_)
+  }
+
+  def "unsupported ARM template fails before ACR execution"() {
+    given:
+      dockerImage.getRepositoryName() >> IMAGE_REPO
+      dockerImage.getBaseShortName() >> IMAGE_NAME
+      dockerImage.getImageTag() >> IMAGE_TAG
+      steps.readYaml(_) >> [
+        version: '1.0-preview-1',
+        steps: [[id: 'custom-arm64', cmd: 'build arm64', when: ['-']]]
+      ]
+
+      def commands = []
+      steps.sh(_) >> { Map args ->
+        commands << args.script.toString()
+        ''
+      }
+      steps.error(_) >> { args ->
+        throw new IllegalStateException(args[0].toString())
+      }
+
+    when:
+      acr.runWithTemplate('acb.tpl.yaml', dockerImage, false)
+
+    then:
+      def error = thrown(IllegalStateException)
+      error.message.contains('Unsupported multi-architecture ACR template')
+      0 * steps.writeYaml(_)
+
+    and:
+      !commands.any { it.contains('az acr ') }
+  }
 }
