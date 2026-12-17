@@ -249,6 +249,14 @@ class GithubAPITest extends Specification {
       assertThat(prLabels).isEqualTo(prValuesResponseLabels)
   }
 
+  def "merge queue branches have no PR labels"() {
+    expect:
+    githubApi.getLabels(branchName) == []
+
+    where:
+    branchName << ['gh-readonly-queue/master/pr-23-abc123', 'gh-readonly-queue/main/pr-23-abc123']
+  }
+
   def "getLabelsbyPattern"() {
     given:
       steps.httpRequest(_) >> prValuesResponse

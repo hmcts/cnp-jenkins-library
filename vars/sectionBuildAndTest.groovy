@@ -116,9 +116,11 @@ def call(params) {
           if (isOnPreview) {
             deploymentStage = DockerImage.DeploymentStage.PREVIEW
           }
-          onPR {
+          def selectPrDeploymentStage = {
             deploymentStage = DockerImage.DeploymentStage.PR
           }
+          onPR(selectPrDeploymentStage)
+          onMergeQueue(selectPrDeploymentStage)
           withAcrClient(subscription) {
             acr.retagForStage(deploymentStage, dockerImage)
             acr.purgeOldTags(deploymentStage, dockerImage)
@@ -135,7 +137,7 @@ def call(params) {
           def version = env.GIT_COMMIT.length() > 7 ? env.GIT_COMMIT.substring(0, 7) : env.GIT_COMMIT
           def isOnMaster = new ProjectBranch(env.BRANCH_NAME).isMaster()
 
-          env.PACT_BRANCH_NAME = isOnMaster ? env.BRANCH_NAME : env.CHANGE_BRANCH
+          env.PACT_BRANCH_NAME = isOnMaster ? env.BRANCH_NAME : (env.CHANGE_BRANCH ?: env.BRANCH_NAME)
           env.PACT_BROKER_URL = env.PACT_BROKER_URL ?: 'https://pact-broker.platform.hmcts.net'
           env.PACT_BROKER_SCHEME = env.PACT_BROKER_SCHEME ?: 'https'
           env.PACT_BROKER_PORT = env.PACT_BROKER_PORT ?: '443'

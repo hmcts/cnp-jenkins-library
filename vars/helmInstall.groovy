@@ -100,9 +100,11 @@ def call(DockerImage dockerImage, Map params) {
       sh "envsubst < ${requirementsEnv} > ${requirements}"
     }
 
-    onPR {
+    def selectNonProdHelmEnvironment = {
       helmOptionEnvironment = new Environment(env).nonProdName
     }
+    onPR(selectNonProdHelmEnvironment)
+    onMergeQueue(selectNonProdHelmEnvironment)
 
     def environmentTag = Environment.toTagName(environment)
     

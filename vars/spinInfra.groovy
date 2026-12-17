@@ -119,9 +119,11 @@ def call(Map<String, ?> params) {
 
         enforceTerraformVersion(env.GIT_URL)
         
-        onPR {
+        def checkBranchTerraformFormat = {
           checkTerraformFormat()
         }
+        onPR(checkBranchTerraformFormat)
+        onMergeQueue(checkBranchTerraformFormat)
 
         terraformInit()
         checkTerraformProviderVersions(env.GIT_URL)

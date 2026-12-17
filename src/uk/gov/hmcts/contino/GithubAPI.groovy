@@ -308,7 +308,7 @@ class GithubAPI {
    * Get all labels from an issue or pull request
    */
   def getLabels(String branchName) {
-    if (new ProjectBranch(branchName).isPrOrMergeQueue()) {
+    if (new ProjectBranch(branchName).isPR()) {
       return this.getLabelsFromCache()
     } else {
       return []

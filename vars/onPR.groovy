@@ -10,7 +10,7 @@ import uk.gov.hmcts.contino.ProjectBranch
  * }
  */
 def call(block) {
-  if (new ProjectBranch(env.BRANCH_NAME).isPrOrMergeQueue()) {
+  if (new ProjectBranch(env.BRANCH_NAME).isPR()) {
     return block.call()
   }
 }
