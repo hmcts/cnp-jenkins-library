@@ -329,7 +329,7 @@ class withJavaPipelineWithParallelTestTrackFailureOnMasterTests extends Reversed
     }
 
     assertThat(failed).isTrue()
-    assertThat(indexOf { it.methodName == 'sectionDeployToAKS' }).isGreaterThanOrEqualTo(0)
+    assertThat(helper.callStack.any { it.methodName == 'sectionDeployToAKS' }).isTrue()
     assertThat(stageNames()).doesNotContain('Create release')
     assertThat(indexOf { it.methodName == 'sectionSyncBranchesWithMaster' }).isEqualTo(-1)
   }
@@ -435,6 +435,7 @@ class withJavaPipelineWithParallelTestTrackRebuildOnPreviewTests extends Paralle
     }
 
     assertRebuildRanTheTestsOnly(true)
+    assertThat(helper.callStack.any { it.methodName == 'sectionDeployToAKS' }).isTrue()
   }
 }
 
@@ -456,6 +457,7 @@ class withNodeJsPipelineWithParallelTestTrackRebuildOnPreviewTests extends Paral
     }
 
     assertRebuildRanTheTestsOnly(true)
+    assertThat(helper.callStack.any { it.methodName == 'sectionDeployToAKS' }).isTrue()
   }
 }
 
