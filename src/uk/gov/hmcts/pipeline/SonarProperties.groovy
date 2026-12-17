@@ -6,7 +6,7 @@ class SonarProperties implements Serializable {
   static String get(steps) {
     def env = steps.env
 
-    boolean onPR = new ProjectBranch(env.BRANCH_NAME).isPR()
+    boolean onPR = new ProjectBranch(env.BRANCH_NAME).isPrOrMergeQueue()
     if (onPR) {
       return """-Dsonar.pullrequest.key=${env.CHANGE_ID} \
       -Dsonar.pullrequest.base=${env.CHANGE_TARGET} \

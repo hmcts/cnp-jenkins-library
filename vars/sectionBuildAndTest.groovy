@@ -297,7 +297,7 @@ def call(params) {
                         cat .dockerignore_build >> .dockerignore
                       """
                 }
-                def buildArgs = projectBranch.isPR() ? " --build-arg DEV_MODE=true" : ""
+                def buildArgs = projectBranch.isPrOrMergeQueue() ? " --build-arg DEV_MODE=true" : ""
                 if (fileExists(acbTemplateFilePath)) {
                   acr.runWithTemplate(acbTemplateFilePath, dockerImage)
                 } else {
@@ -423,7 +423,7 @@ def call(params) {
 
       // On master and auto-deploy branches the deploy track must finish its non-prod work even if the tests fail:
       // aborting it mid terraform apply or helm upgrade would leave the environment half deployed.
-      def tracks = [failFast: projectBranch.isPR() || projectBranch.isPreview()]
+      def tracks = [failFast: projectBranch.isPrOrMergeQueue() || projectBranch.isPreview()]
       tracks["Unit tests and Sonar scan"] = testTrack
       tracks["Security Checks"] = securityTrack
       tracks["Build and deploy"] = deployTrack
