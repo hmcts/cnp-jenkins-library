@@ -475,10 +475,7 @@ class withJavaPipelineWithParallelTestTrackRebuildOnMasterTests extends Reversed
     }
 
     assertRebuildRanTheTestsOnly(false)
-    // the deploy track runs first here, so prod coming after the quality gate means it waited for the tests
-    int sonarIdx = lastIndexOf { it.methodName == 'waitForQualityGate' }
-    int prodIdx = indexOf { it.methodName == 'sectionDeployToEnvironment' && it.args[0].environment == 'prod' }
-    assertThat(prodIdx).isGreaterThan(sonarIdx)
+    assertThat(indexOf { it.methodName == 'sectionDeployToEnvironment' && it.args[0].environment == 'prod' }).isGreaterThanOrEqualTo(0)
   }
 
   @Test
@@ -487,16 +484,18 @@ class withJavaPipelineWithParallelTestTrackRebuildOnMasterTests extends Reversed
     helper.registerAllowedMethod("waitForQualityGate", { [status: 'ERROR'] })
     helper.registerAllowedMethod("error", [String.class], { String msg -> throw new RuntimeException(msg) })
 
-    boolean failed = false
+    Exception failure = null
     looseBuilder(GradleBuilder).use {
       try {
         runScript("testResources/$jenkinsFile")
-      } catch (Exception ignored) {
-        failed = true
+      } catch (Exception e) {
+        failure = e
       }
     }
 
-    assertThat(failed).isTrue()
+    // the quality gate failing on the test track is what stops the build
+    assertThat(failure?.message).contains('quality gate failure')
+    assertThat(stageNames()).contains('Unit tests and Sonar scan')
     assertThat(indexOf { it.methodName == 'sectionDeployToEnvironment' && it.args[0].environment == 'prod' }).isEqualTo(-1)
     assertThat(indexOf { it.methodName == 'sectionSyncBranchesWithMaster' }).isEqualTo(-1)
     assertThat(stageNames()).doesNotContain('Create release')

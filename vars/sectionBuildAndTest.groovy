@@ -279,7 +279,7 @@ def call(params) {
         }
       }
 
-      // An existing commit tag means this commit's image is already built, so only the build is skipped.
+      // An existing commit tag means this commit's image is already built and promoted, so it isn't built again.
       if (dockerFileExists && noSkipImgBuild) {
         branches["Docker Build"] = {
           withAcrClient(subscription) {
