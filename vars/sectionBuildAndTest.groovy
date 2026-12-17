@@ -218,11 +218,15 @@ def call(params) {
 
   def deployTrack = {
     withEnvironmentAgent(environment, product) {
-      if (branches['Docker Build']) {
-        stageWithAgent('Docker Build', product, branches['Docker Build'])
-      }
-      if (branches['Docker Test Build']) {
-        stageWithAgent('Docker Test Build', product, branches['Docker Test Build'])
+      // An image for this commit means an earlier run built it, but not that its tests passed, so only the
+      // image build is skipped.
+      if (noSkipImgBuild) {
+        if (branches['Docker Build']) {
+          stageWithAgent('Docker Build', product, branches['Docker Build'])
+        }
+        if (branches['Docker Test Build']) {
+          stageWithAgent('Docker Test Build', product, branches['Docker Test Build'])
+        }
       }
 
       timeoutWithMsg(time: 15, unit: 'MINUTES', action: 'Waiting for Security Checks') {
@@ -398,7 +402,7 @@ def call(params) {
       branches.remove("Fortify scan")
     }
 
-      testTrackSplit = config.parallelTestTrack && noSkipImgBuild && !config.onlyDeploy
+      testTrackSplit = config.parallelTestTrack && !config.onlyDeploy
       runsPactConsumerTests = config.pactBrokerEnabled && config.pactConsumerTestsEnabled && !config.onlyDeploy
 
       if (!testTrackSplit) {

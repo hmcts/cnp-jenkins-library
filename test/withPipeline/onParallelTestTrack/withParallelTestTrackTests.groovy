@@ -115,6 +115,57 @@ class withJavaPipelineWithParallelTestTrackOnPreviewTests extends ParallelTestTr
   }
 }
 
+class withJavaPipelineWithParallelTestTrackRebuildTests extends ParallelTestTrackTests {
+  final static jenkinsFile = "exampleJavaPipelineWithParallelTestTrack.jenkins"
+
+  withJavaPipelineWithParallelTestTrackRebuildTests() {
+    super("PR-999", jenkinsFile)
+  }
+
+  @Test
+  void RebuildOfACommitWhoseImageExistsStillRunsTheTests() {
+    def baseSh = helper.allowedMethodCallbacks.find { it.key.name == "sh" && it.key.args == [Map.class] }.value
+    helper.registerAllowedMethod("sh", [Map.class], { Map m ->
+      if (m.get('script')?.contains('acr repository show-tags')) {
+        // the image an earlier run of this commit pushed before its tests failed
+        return "pr-999-abcdefg-${binding.getVariable('env').LAST_COMMIT_TIMESTAMP}"
+      }
+      return baseSh.call(m)
+    })
+    helper.registerAllowedMethod("when", [boolean, Closure.class], { boolean condition, Closure body ->
+      if (condition) {
+        body.call()
+      }
+    })
+    binding.getVariable('env').putAt('CHANGE_URL', 'http://github.com/some-repo/pr/16')
+    binding.getVariable('env').putAt('CHANGE_TITLE', 'Some change')
+
+    def stubBuilder = new StubFor(GradleBuilder)
+    stubBuilder.demand.with {
+      setupToolVersion(0..2) {}
+      addVersionInfo(0..2) {}
+      build(0..2) {}
+      test(0..2) {}
+      securityCheck(0..2) {}
+      techStackMaintenance(0..2) {}
+      sonarScan(0..2) {}
+      checkContainerRuntimeVersion(0..2) {}
+      smokeTest(0..2) {}
+      e2eTest(0..2) {}
+      functionalTest(0..2) {}
+    }
+    stubBuilder.use {
+      runScript("testResources/$jenkinsFile")
+    }
+
+    def skipEcho = helper.callStack.find { it.methodName == 'echo' && it.args[0].toString().contains('Checking if we should skip image build') }
+    assertThat(skipEcho.args[0].toString()).contains('hasTag: true')
+    assertTracksRanInParallel()
+    assertThat(stageNames()).contains('Unit tests and Sonar scan', 'Security Checks')
+    assertThat(stageNames()).doesNotContain('Docker Build', 'Promote Docker Image')
+  }
+}
+
 class withNodeJsPipelineWithParallelTestTrackOnPreviewTests extends ParallelTestTrackTests {
   final static jenkinsFile = "exampleNodeJsPipelineWithParallelTestTrack.jenkins"
 
