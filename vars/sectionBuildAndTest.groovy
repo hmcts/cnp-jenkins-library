@@ -281,7 +281,8 @@ def call(params) {
         }
       }
 
-      if (dockerFileExists) {
+      // An existing commit tag means this commit's image is already built and promoted, so it isn't built again.
+      if (dockerFileExists && noSkipImgBuild) {
         branches["Docker Build"] = {
           withAcrClient(subscription) {
             def acbTemplateFilePath = 'acb.tpl.yaml'
@@ -313,7 +314,7 @@ def call(params) {
       }
 
       onMaster {
-        if (config.dockerTestBuild && fileExists('build.gradle') && dockerFileExists) {
+        if (config.dockerTestBuild && fileExists('build.gradle') && dockerFileExists && noSkipImgBuild) {
           branches["Docker Test Build"] = {
             withAcrClient(subscription) {
               def dockerfileTest = 'Dockerfile_test'
@@ -400,7 +401,7 @@ def call(params) {
       branches.remove("Fortify scan")
     }
 
-      testTrackSplit = config.parallelTestTrack && noSkipImgBuild && !config.onlyDeploy
+      testTrackSplit = config.parallelTestTrack && !config.onlyDeploy
       runsPactConsumerTests = config.pactBrokerEnabled && config.pactConsumerTestsEnabled && !config.onlyDeploy
 
       if (!testTrackSplit) {
@@ -427,7 +428,14 @@ def call(params) {
       // aborting it mid terraform apply or helm upgrade would leave the environment half deployed.
       def tracks = [failFast: projectBranch.isPrOrMergeQueue() || projectBranch.isPreview()]
       tracks["Unit tests and Sonar scan"] = testTrack
-      tracks["Security Checks"] = securityTrack
+      if (noSkipImgBuild) {
+        tracks["Security Checks"] = securityTrack
+      } else {
+        // Only promotion creates the commit tag (Promote Docker Image, or the preview branch's promotion before
+        // it deploys), and in the split both run once the security checks have passed, so an existing tag means
+        // they passed for this commit; the tests may not have.
+        parallelTracks.setSecurityPassed()
+      }
       tracks["Build and deploy"] = deployTrack
       parallel tracks
 
