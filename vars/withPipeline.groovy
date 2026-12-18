@@ -63,6 +63,13 @@ def call(type, String product, String component, Closure body) {
   body.delegate = dsl
   body.call() // register pipeline config
 
+  withValidationCheck(pipelineConfig) {
+    runPipeline(product, component, branch, deploymentProduct, pipelineType, subscription, aksSubscriptions, metricsPublisher, pipelineConfig, callbacksRunner, dsl)
+  }
+}
+
+def runPipeline(product, component, branch, deploymentProduct, pipelineType, subscription, aksSubscriptions, metricsPublisher, pipelineConfig, callbacksRunner, dsl) {
+
   dsl.onStageFailure() {
     currentBuild.result = "FAILURE"
   }

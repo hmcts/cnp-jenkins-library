@@ -1,6 +1,9 @@
 package withInfraPipeline
 
 import org.junit.Test
+import uk.gov.hmcts.contino.MockJenkins
+import uk.gov.hmcts.contino.MockJenkinsPlugin
+import uk.gov.hmcts.contino.MockJenkinsPluginManager
 import withPipeline.BaseCnpPipelineTest
 import static org.junit.Assert.*
 
@@ -28,6 +31,22 @@ class AdditionalPlanEnvironmentsTest extends BaseCnpPipelineTest {
     // Keep team/allowlist setup in the shared harness; only external build sections are intercepted.
     binding.setVariable('pipelineBody', config)
     runScript('testResources/additionalPlanEnvironments.jenkins')
+  }
+
+  @Test void validationCanBeEnabledInInfrastructureConfiguration() {
+    binding.setVariable('Jenkins', [instance: new MockJenkins(new MockJenkinsPluginManager([
+      new MockJenkinsPlugin('github-checks', true)
+    ] as MockJenkinsPlugin[]))])
+    def checks = []
+    helper.registerAllowedMethod('publishChecks', [Map.class], { Map check ->
+      checks << new LinkedHashMap(check)
+    })
+
+    runPipeline { publishValidationCheck() }
+
+    assertEquals(['IN_PROGRESS', 'COMPLETED'], checks*.status)
+    assertEquals('SUCCESS', checks.last().conclusion)
+    assertFalse(binding.env.containsKey('ENABLE_PIPELINE_VALIDATION'))
   }
 
   @Test void defaultPlansUnchanged() {

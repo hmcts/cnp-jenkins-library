@@ -3,6 +3,7 @@
 ## Table of Contents
 
 - [How is this used?](#how-is-this-used)
+- [GitHub validation check](#github-validation-check)
 - [Library versioning](#library-versioning)
   - [Environment specific agents](#environment-specific-agents)
   - [Versioning](#versioning)
@@ -35,6 +36,46 @@ To use this pipeline in your repo, you must import it in a Jenkinsfile
 ```groovy
   @Library('Infrastructure')
 ```
+
+## GitHub validation check
+
+The additional GitHub check `continuous-integration/jenkins/validation` is disabled
+by default. Enable it through the standard pipeline configuration:
+
+```groovy
+withPipeline('java', product, component) {
+  publishValidationCheck()
+  // Existing pipeline configuration
+}
+```
+
+The command enables validation for PR builds and
+`gh-readonly-queue/master/*` / `gh-readonly-queue/main/*` builds using
+`withPipeline` or `withInfraPipeline` only. Other pipeline entrypoints ignore this
+setting and retain their existing checks. Use the same option inside a
+`withInfraPipeline` configuration block. The option sets
+`validationCheckEnabled` on the pipeline config, without an environment flag.
+Builds that omit the option do not publish the additional check.
+
+Configuration is evaluated first. The check is then in progress before build
+setup and completes after the shared
+pipeline's callbacks, notifications, and cleanup. Only a normal return with a
+successful build result produces success. Failures and unstable/not-built results
+produce failure; aborted builds and timeout interruptions produce cancellation.
+
+Publishing uses the existing GitHub Checks plugin and the SCM source's GitHub App
+credentials. The plugin selects the PR head revision for PR builds and the
+temporary queue revision for merge queue branches from the build's SCM metadata,
+rather than querying the current branch tip or relying on mutable workspace
+`GIT_COMMIT`. Check-run IDs are stored per Jenkins build, so overlapping builds
+update their own check runs. The details link points to that build.
+
+Existing `continuous-integration/jenkins/pr-head`,
+`continuous-integration/jenkins/branch`, and stage/test checks remain unchanged.
+The validation publisher does not set an inherited `withChecks` context.
+Controllers without the GitHub Checks plugin keep their existing behavior.
+No branch protections are changed: repositories adopting merge queues can choose
+the new common validation check as their required check.
 
 ## Library versioning
 

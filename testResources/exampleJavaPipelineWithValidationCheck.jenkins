@@ -1,0 +1,8 @@
+#!groovy
+
+@Library("Infrastructure")
+def product = "product"
+
+withPipeline('java', product, 'app') {
+  publishValidationCheck()
+}
