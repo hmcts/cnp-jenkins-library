@@ -30,6 +30,13 @@ def call(String product, String component = null, Closure body) {
   body.delegate = dsl
   body.call() // register pipeline config
 
+  withValidationCheck(pipelineConfig) {
+    runPipeline(product, component, subscription, environment, metricsPublisher, pipelineConfig, callbacksRunner, branch)
+  }
+}
+
+def runPipeline(product, component, subscription, environment, metricsPublisher, pipelineConfig, callbacksRunner, branch) {
+
   def teamConfig = new TeamConfig(this).setTeamConfigEnv(product)
   def autoDeployTarget = autoDeployEnvironment()
   String primaryEnvironment = autoDeployTarget?.environmentName ?: environment.nonProdName

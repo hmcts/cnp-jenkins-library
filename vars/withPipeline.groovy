@@ -63,13 +63,20 @@ def call(type, String product, String component, Closure body) {
   body.delegate = dsl
   body.call() // register pipeline config
 
+  withValidationCheck(pipelineConfig) {
+    runPipeline(product, component, branch, deploymentProduct, pipelineType, subscription, aksSubscriptions, metricsPublisher, pipelineConfig, callbacksRunner, dsl)
+  }
+}
+
+def runPipeline(product, component, branch, deploymentProduct, pipelineType, subscription, aksSubscriptions, metricsPublisher, pipelineConfig, callbacksRunner, dsl) {
+
   dsl.onStageFailure() {
     currentBuild.result = "FAILURE"
   }
 
   Environment environment = new Environment(env)
   def autoDeployTarget = autoDeployEnvironment()
-  String primaryEnvironment = branch.isPR() ? environment.previewName : (autoDeployTarget?.environmentName ?: environment.nonProdName)
+  String primaryEnvironment = branch.isPrOrMergeQueue() ? environment.previewName : (autoDeployTarget?.environmentName ?: environment.nonProdName)
 
   def teamConfig = new TeamConfig(this).setTeamConfigEnv(product)
   String agentType = AgentSelector.labelForEnvironment(primaryEnvironment, env, product) ?: env.BUILD_AGENT_TYPE
@@ -147,7 +154,7 @@ def call(type, String product, String component, Closure body) {
               appPipelineConfig: pipelineConfig,
               pipelineCallbacksRunner: callbacksRunner,
               builder: pipelineType.builder,
-              subscription: branch.isPR() ? subscription.previewName : (autoDeployTarget?.subscriptionName ?: subscription.nonProdName),
+              subscription: branch.isPrOrMergeQueue() ? subscription.previewName : (autoDeployTarget?.subscriptionName ?: subscription.nonProdName),
               environment: primaryEnvironment,
               product: product,
               component: component,

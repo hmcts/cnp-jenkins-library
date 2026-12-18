@@ -35,6 +35,8 @@ class ProjectBranchTest extends Specification {
 
     then:
     branch.isPR()
+    branch.isPrOrMergeQueue()
+    !branch.isMergeQueue()
   }
 
   def "isPR should return false when branch name does not start with 'PR'"() {
@@ -43,6 +45,36 @@ class ProjectBranchTest extends Specification {
 
     then:
     !branch.isPR()
+  }
+
+  def "merge queue branches use PR behavior and safe resource names"() {
+    given:
+    def branch = new ProjectBranch(branchName)
+
+    expect:
+    !branch.isPR()
+    branch.isMergeQueue()
+    branch.isPrOrMergeQueue()
+    !branch.isMaster()
+    branch.imageTag() == resourceName
+    branch.deploymentNamespace() == resourceName
+
+    where:
+    branchName                                      | resourceName
+    'gh-readonly-queue/master/pr-23-ABC123'           | 'gh-readonly-queue-master-pr-23-abc123'
+    'gh-readonly-queue/main/pr-23-ABC123'             | 'gh-readonly-queue-main-pr-23-abc123'
+  }
+
+  def "other merge queue targets do not use PR behavior"() {
+    expect:
+    !new ProjectBranch(branchName).isPR()
+    !new ProjectBranch(branchName).isMergeQueue()
+    !new ProjectBranch(branchName).isPrOrMergeQueue()
+
+    where:
+    branchName << ['gh-readonly-queue/develop/pr-23-abc123',
+                   'gh-readonly-queue/master-other/pr-23-abc123',
+                   'feature/gh-readonly-queue/main/pr-23-abc123']
   }
 
   def "imageTag should return a PR tag in LOWER CASE when a PR branch is used"() {

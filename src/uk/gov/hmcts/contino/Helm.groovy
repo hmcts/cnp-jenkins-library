@@ -508,7 +508,7 @@ class Helm {
 
     this.steps.sh('chmod +x aks-debug-info.sh')
 
-    boolean onPR = new ProjectBranch(this.steps.env.BRANCH_NAME).isPR()
+    boolean onPR = new ProjectBranch(this.steps.env.BRANCH_NAME).isPrOrMergeQueue()
     def optionsStr = (options + (onPR ? ['--install', '--timeout 1250s'] : ['--install', '--wait', '--timeout 1250s'])).join(' ')
     def valuesStr =  "${' -f ' + values.flatten().join(' -f ')}"
 

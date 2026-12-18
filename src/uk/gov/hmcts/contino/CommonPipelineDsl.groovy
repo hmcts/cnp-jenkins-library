@@ -11,6 +11,11 @@ abstract class CommonPipelineDsl implements Serializable {
     this.steps = steps
   }
 
+  // Publish the pipeline outcome to GitHub; this does not add validation steps.
+  void publishValidationCheck() {
+    config.validationCheckEnabled = true
+  }
+
   void afterCheckout(Closure body) {
     after('checkout', body)
   }
